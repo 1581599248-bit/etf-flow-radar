@@ -1,5 +1,5 @@
 trade_date=2026-12-11
-generated_at=2026-12-11T23:17:46+08:00
+generated_at=2026-12-11T23:21:52+08:00
 exit_code=1
 official_probe=verified
 --- audit log ---
@@ -7,7 +7,12 @@ official_probe=verified
 official share cache hit: 2026-12-11
 official share cache hit: 2026-12-10
 official share history: 2/2 (2026-12-10)
-ETF quotes: endpoint=push2delay.eastmoney.com; complete rows=1693
+ETF quote endpoint failed: push2delay.eastmoney.com: HTTP Error 502: Bad Gateway
+ETF quote endpoint failed: push2.eastmoney.com: HTTP Error 502: Bad Gateway
+ETF quote endpoint failed: push2his.eastmoney.com: Remote end closed connection without response
+ETF quote endpoint failed: push2delay.eastmoney.com: HTTP Error 502: Bad Gateway
+ETF quote endpoint failed: push2.eastmoney.com: HTTP Error 502: Bad Gateway
+ETF quote endpoint failed: push2his.eastmoney.com: Remote end closed connection without response
 official share cache hit: 2026-12-10
 official share history: 2/21 (2026-12-10)
 official share cache hit: 2026-12-09
