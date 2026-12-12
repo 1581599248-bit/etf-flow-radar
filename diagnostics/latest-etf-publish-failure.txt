@@ -1,5 +1,5 @@
 trade_date=2026-12-11
-generated_at=2026-12-12T11:33:29+08:00
+generated_at=2026-12-12T15:11:36+08:00
 exit_code=1
 official_probe=verified
 --- audit log ---
