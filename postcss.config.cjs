@@ -1,1 +1,3 @@
-module.exports={plugins:{tailwindcss:{content:['./app.tsx']},autoprefixer:{}}}
+module.exports = {
+  plugins: { tailwindcss: { content: ["./app.tsx"] }, autoprefixer: {} },
+};

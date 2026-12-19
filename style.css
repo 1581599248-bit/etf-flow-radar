@@ -1,4 +1,400 @@
 @tailwind utilities;
-*{box-sizing:border-box}body{background:#f4f7fb;color:#172e50;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}header{background:white;border-bottom:1px solid #dfe6ef}.wrap,main{width:min(1240px,95%);margin:auto}header .wrap{height:76px}header strong{font-size:20px;letter-spacing:.6px}small{font-weight:400;color:#657890;font-size:12px}header small,.stats small{display:block}header strong+small{letter-spacing:2.2px;font:bold 10px Arial;letter-spacing:2.4px}.right{text-align:right}em{font-style:normal;color:#177b72;font-size:13px}button,select,input{font:inherit;color:inherit;background:white;border:0;cursor:pointer}button:hover{color:#2457a7;background:#f0f5fc}button{transition:background .13s}h1,h2,h3,p{margin:0}h1{font-size:21px}h2{font-size:17px;margin-bottom:6px}h2 small{margin-left:6px}h3{font-size:15px}p{color:#586a83;font-size:13px;line-height:1.85;margin:10px 0}.indices,.stats{display:grid;gap:10px;margin:18px 0;grid-template-columns:repeat(6,1fr)}.indices button,.stats button,section,nav{border:1px solid #dfe6ef;border-radius:10px;background:#fff;text-align:left}.indices button,.stats button{padding:13px 17px}.indices strong{display:block}.indices span,.stats strong{display:inline-block;font-size:22px;font-weight:600;margin:3px 0;letter-spacing:-.4px}.indices b{font-size:12px;float:right;margin:11px 0 0}.indices .chosen{background:#eaf2ff;border-color:#4575c2;box-shadow:inset 0 2px #2457a7;color:#17468d}.up{color:#c53c42}.down{color:#148461}nav,.period,.tools{display:flex;overflow:auto;white-space:nowrap;gap:5px}nav{padding:0 14px;justify-content:space-between}nav button{padding:14px 10px;color:#586a83;font-weight:500;border-bottom:3px solid transparent}nav .on{border-color:#2457a7;color:#2457a7;font-weight:700}.bar{margin:24px 0 12px}.symbol{font:12px monospace;color:#62748c;margin-right:8px}.chip,select,input,.period button,.tools button{font-size:12px;border-radius:6px;border:1px solid #dde4ec;padding:6px 9px}.chip.on,.period .on{background:#2457a7;color:white;border-color:#2457a7}.link,summary{color:#2457a7;background:transparent;padding:4px;font-size:13px;cursor:pointer}.stats{grid-template-columns:repeat(5,1fr);margin:14px 0}.stats button{border-left:3px solid #91afd8}.stats button:first-child{border-left-color:#2457a7}section{margin:14px 0;padding:20px 22px;box-shadow:0 2px 5px #193e7504}.scroll{overflow:auto;max-height:425px}table{font-size:13px;border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:10px 13px;text-align:right;border-bottom:1px solid #ebf0f6}th{position:sticky;top:0;background:#f5f8fc;color:#62748c;font-weight:500;font-size:12px}tr td:first-child,th:first-child{text-align:left;font-weight:600;position:sticky;left:0;background:#fff}th:first-child{background:#f5f8fc;z-index:1}.click{cursor:pointer}.selected td,.click:hover td,.selected td:first-child{background:#edf4ff!important;color:#214b87}.note,.warn{background:#f0f6ff;color:#294e7f;padding:11px 16px;border-radius:6px;margin:14px 0 0}.warn{color:#875112;background:#fff3df}.period{margin:12px 0;align-items:center}.period button{border:none}.period input{margin-left:auto}.plot{height:345px;width:100%;background:white}.tools{justify-content:flex-end}.tools button{color:#61738c;border:0}details{margin-top:12px}footer{text-align:center;color:#76879b;font:12px/4 sans-serif;padding:14px}
-@media(max-width:1060px){.indices{grid-template-columns:repeat(3,1fr)}.stats{grid-template-columns:repeat(3,1fr)}}
-@media(max-width:650px){body{font-size:13px}.wrap,main{width:94%}header .wrap{height:62px}header strong{font-size:16px}header strong+small{font-size:8px}.right small{font-size:9px}.indices,.stats{gap:6px;margin:10px 0}.indices button,.stats button{padding:9px}.indices span,.stats strong{font-size:18px;line-height:1.3;display:block}.indices b{margin:0;float:none;font-weight:500}.stats small{font-size:10px}.stats button:first-child{grid-column:span 2}.bar{margin:14px 0 10px}nav{padding:0 4px}nav button{padding:10px 8px}section{padding:14px 12px}h1{font-size:18px}h2{font-size:15px}h2 small{font-size:10px}td,th{padding:9px;font-size:12px}.plot{height:280px}.period button{padding:5px 7px}footer{line-height:2}.symbol{display:none}.chip{padding:5px;font-size:11px}.note{padding:9px}}
+* {
+  box-sizing: border-box;
+}
+body {
+  background: #f4f7fb;
+  color: #172e50;
+  font:
+    14px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Microsoft Yahei",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+header {
+  background: white;
+  border-bottom: 1px solid #dfe6ef;
+}
+.wrap,
+main {
+  width: min(1240px, 95%);
+  margin: auto;
+}
+header .wrap {
+  height: 76px;
+}
+header strong {
+  font-size: 20px;
+  letter-spacing: 0.6px;
+}
+small {
+  font-weight: 400;
+  color: #657890;
+  font-size: 12px;
+}
+header small,
+.stats small {
+  display: block;
+}
+header strong + small {
+  letter-spacing: 2.2px;
+  font: bold 10px Arial;
+  letter-spacing: 2.4px;
+}
+.right {
+  text-align: right;
+}
+em {
+  font-style: normal;
+  color: #177b72;
+  font-size: 13px;
+}
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 0;
+  cursor: pointer;
+}
+button:hover {
+  color: #2457a7;
+  background: #f0f5fc;
+}
+button {
+  transition: background 0.13s;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 21px;
+}
+h2 {
+  font-size: 17px;
+  margin-bottom: 6px;
+}
+h2 small {
+  margin-left: 6px;
+}
+h3 {
+  font-size: 15px;
+}
+p {
+  color: #586a83;
+  font-size: 13px;
+  line-height: 1.85;
+  margin: 10px 0;
+}
+.indices,
+.stats {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0;
+  grid-template-columns: repeat(6, 1fr);
+}
+.indices button,
+.stats button,
+section,
+nav {
+  border: 1px solid #dfe6ef;
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+}
+.indices button,
+.stats button {
+  padding: 13px 17px;
+}
+.indices strong {
+  display: block;
+}
+.indices span,
+.stats strong {
+  display: inline-block;
+  font-size: 22px;
+  font-weight: 600;
+  margin: 3px 0;
+  letter-spacing: -0.4px;
+}
+.indices b {
+  font-size: 12px;
+  float: right;
+  margin: 11px 0 0;
+}
+.indices .chosen {
+  background: #eaf2ff;
+  border-color: #4575c2;
+  box-shadow: inset 0 2px #2457a7;
+  color: #17468d;
+}
+.up {
+  color: #c53c42;
+}
+.down {
+  color: #148461;
+}
+nav,
+.period,
+.tools {
+  display: flex;
+  overflow: auto;
+  white-space: nowrap;
+  gap: 5px;
+}
+nav {
+  padding: 0 14px;
+  justify-content: space-between;
+}
+nav button {
+  padding: 14px 10px;
+  color: #586a83;
+  font-weight: 500;
+  border-bottom: 3px solid transparent;
+}
+nav .on {
+  border-color: #2457a7;
+  color: #2457a7;
+  font-weight: 700;
+}
+.bar {
+  margin: 24px 0 12px;
+}
+.symbol {
+  font: 12px monospace;
+  color: #62748c;
+  margin-right: 8px;
+}
+.chip,
+select,
+input,
+.period button,
+.tools button {
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid #dde4ec;
+  padding: 6px 9px;
+}
+.chip.on,
+.period .on {
+  background: #2457a7;
+  color: white;
+  border-color: #2457a7;
+}
+.link,
+summary {
+  color: #2457a7;
+  background: transparent;
+  padding: 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.stats {
+  grid-template-columns: repeat(5, 1fr);
+  margin: 14px 0;
+}
+.stats button {
+  border-left: 3px solid #91afd8;
+}
+.stats button:first-child {
+  border-left-color: #2457a7;
+}
+section {
+  margin: 14px 0;
+  padding: 20px 22px;
+  box-shadow: 0 2px 5px #193e7504;
+}
+.scroll {
+  overflow: auto;
+  max-height: 425px;
+}
+table {
+  font-size: 13px;
+  border-collapse: collapse;
+  width: 100%;
+  white-space: nowrap;
+}
+th,
+td {
+  padding: 10px 13px;
+  text-align: right;
+  border-bottom: 1px solid #ebf0f6;
+}
+th {
+  position: sticky;
+  top: 0;
+  background: #f5f8fc;
+  color: #62748c;
+  font-weight: 500;
+  font-size: 12px;
+}
+tr td:first-child,
+th:first-child {
+  text-align: left;
+  font-weight: 600;
+  position: sticky;
+  left: 0;
+  background: #fff;
+}
+th:first-child {
+  background: #f5f8fc;
+  z-index: 1;
+}
+.click {
+  cursor: pointer;
+}
+.selected td,
+.click:hover td,
+.selected td:first-child {
+  background: #edf4ff !important;
+  color: #214b87;
+}
+.note,
+.warn {
+  background: #f0f6ff;
+  color: #294e7f;
+  padding: 11px 16px;
+  border-radius: 6px;
+  margin: 14px 0 0;
+}
+.warn {
+  color: #875112;
+  background: #fff3df;
+}
+.period {
+  margin: 12px 0;
+  align-items: center;
+}
+.period button {
+  border: none;
+}
+.period input {
+  margin-left: auto;
+}
+.plot {
+  height: 345px;
+  width: 100%;
+  background: white;
+}
+.tools {
+  justify-content: flex-end;
+}
+.tools button {
+  color: #61738c;
+  border: 0;
+}
+details {
+  margin-top: 12px;
+}
+footer {
+  text-align: center;
+  color: #76879b;
+  font: 12px/4 sans-serif;
+  padding: 14px;
+}
+@media (max-width: 1060px) {
+  .indices {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .stats {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 650px) {
+  body {
+    font-size: 13px;
+  }
+  .wrap,
+  main {
+    width: 94%;
+  }
+  header .wrap {
+    height: 62px;
+  }
+  header strong {
+    font-size: 16px;
+  }
+  header strong + small {
+    font-size: 8px;
+  }
+  .right small {
+    font-size: 9px;
+  }
+  .indices,
+  .stats {
+    gap: 6px;
+    margin: 10px 0;
+  }
+  .indices button,
+  .stats button {
+    padding: 9px;
+  }
+  .indices span,
+  .stats strong {
+    font-size: 18px;
+    line-height: 1.3;
+    display: block;
+  }
+  .indices b {
+    margin: 0;
+    float: none;
+    font-weight: 500;
+  }
+  .stats small {
+    font-size: 10px;
+  }
+  .stats button:first-child {
+    grid-column: span 2;
+  }
+  .bar {
+    margin: 14px 0 10px;
+  }
+  nav {
+    padding: 0 4px;
+  }
+  nav button {
+    padding: 10px 8px;
+  }
+  section {
+    padding: 14px 12px;
+  }
+  h1 {
+    font-size: 18px;
+  }
+  h2 {
+    font-size: 15px;
+  }
+  h2 small {
+    font-size: 10px;
+  }
+  td,
+  th {
+    padding: 9px;
+    font-size: 12px;
+  }
+  .plot {
+    height: 280px;
+  }
+  .period button {
+    padding: 5px 7px;
+  }
+  footer {
+    line-height: 2;
+  }
+  .symbol {
+    display: none;
+  }
+  .chip {
+    padding: 5px;
+    font-size: 11px;
+  }
+  .note {
+    padding: 9px;
+  }
+}
