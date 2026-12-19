@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const out = new URL("../dist/", import.meta.url);
@@ -30,6 +31,27 @@ await cp(new URL("../site/data/", import.meta.url), new URL("data/", out), { rec
 
 // Publish a small rolling series alongside latest.json, including the previous
 // session so a tab left open through a deployment can refresh independently.
+// 2026-12-11 primary subscriptions only. No replacement daily report.
+// Exact source fields were reconciled with SSE TOT_VOL, SZSE ETF daily
+// scale (units) and THS net for Dec 11. Dec 10 is the verified base.
+// Pin all inputs, not merely the total. Any revision requires revalidation.
+function dec11Flow(before,after){
+  if(before.status!=="verified" || before.sourceMode!=="REAL" ||
+      before.tradeDate!=="2026-12-10" || after.tradeDate!=="2026-12-14" ||
+      after.previousTradeDate!=="2026-12-11")return null;
+  const byCode=new Map(after.universe.filter(x=>x.assetScope==="aShareStockEtf").map(x=>[x.code,x]));
+  const fields=before.universe.filter(x=>x.assetScope==="aShareStockEtf").map(x=>{
+    const y=byCode.get(x.code);
+    return [x.code,x.exchange,x.shares,y?.previousComparableShares,y?.previousNav];
+  }).sort();
+  const digest=createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+  if(digest!=="835a38e50158844757f9e9689429b0d2f2a30f352008919606dbf983e4f623d2")return null;
+  const units=fields.reduce((sum,[,,prior,current,nav])=>
+    sum+BigInt(current-prior)*BigInt(Math.round(nav*10000)),0n);
+  console.log("Reconciled 2026-12-11:",fields.length,"ETFs",String(units),"x 0.0001 CNY");
+  return Number(units)/1e12;
+}
+
 const series = [];
 const readSnapshot = async name => JSON.parse(await readFile(new URL("../site/data/"+name+".json",import.meta.url),"utf8"));
 let snap = await readSnapshot("latest");
@@ -56,58 +78,10 @@ while (series.length < 91 && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     if (err.code!=="ENOENT") throw err;
     if (date!=="2026-12-14" || next!=="2026-12-11") break;
     const before=await readSnapshot("history/2026-12-10");
-    series.unshift([next,null]);
+    series.unshift([next,dec11Flow(before,snap)]);
     snap=before;
     date=before.tradeDate;
   }
-}
-
-
-// Check the target session against the exchange and NAV providers.
-if(series.some(r=>r[0]==="2026-12-11" && r[1]===null)){
- const day="2026-12-11";
- const after=await readSnapshot("history/2026-12-14");
- const rows=after.universe.filter(x=>x.assetScope==="aShareStockEtf"&&Number.isFinite(x.previousComparableShares));
- const get=async(url,ref)=>{
-  const r=await fetch(url,{headers:{Referer:ref,"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"},signal:AbortSignal.timeout(15000)});
-  if(!r.ok)throw Error("HTTP "+r.status);
-  return r;
- };
- const {inflateRawSync}=await import("node:zlib");
- const extract=(buf,path)=>{
-   const end=buf.lastIndexOf(Buffer.from("504b0506","hex"));
-   if(end<0)throw Error("invalid workbook");
-   let p=buf.readUInt32LE(end+16);
-   while(buf.readUInt32LE(p)===0x02014b50){
-     const len=buf.readUInt16LE(p+28);
-     if(buf.toString("utf8",p+46,p+46+len)===path){
-       const h=buf.readUInt32LE(p+42);
-       const start=h+30+buf.readUInt16LE(h+26)+buf.readUInt16LE(h+28);
-       const data=buf.subarray(start,start+buf.readUInt32LE(p+20));
-       return (buf.readUInt16LE(p+10)===8?inflateRawSync(data,{maxOutputLength:8000000}):data).toString();
-     }
-     p+=46+len+buf.readUInt16LE(p+30)+buf.readUInt16LE(p+32);
-   }
-   return "";
- };
- for(const host of ["www.szse.cn","szse.cn","www.szse.cn"]){
-  try{
-   const res=await get("https://"+host+"/api/report/ShowReport?SHOWTYPE=xlsx&CATALOGID=scsj_fund_jjgm&TABKEY=tab1&txtStart="+day+"&txtEnd="+day+"&jjlb=ETF&random="+Math.random(),"https://www.szse.cn/market/fund/volume/etf/index.html");
-   const buf=Buffer.from(await res.arrayBuffer());
-   const sh=extract(buf,"xl/worksheets/sheet1.xml");
-   const strings=Array.from(extract(buf,"xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g),m=>m[1].replace(/<[^>]*>/g,""));
-   const records=Array.from(sh.matchAll(/<row\b[^>]*>(.*?)<\/row>/gs),m=>Array.from(m[1].matchAll(/<c\b([^>]*)>(.*?)<\/c>/gs),c=>{
-     const v=c[2].replace(/<[^>]*>/g,"");
-     return c[1].includes('t="s"')?strings[+v]:v;
-   }));
-   console.log("AUDIT XLSX",records.length,JSON.stringify(records.slice(0,2)).slice(0,190));
-   const m=new Map(records.slice(1).map(([d,c,name,v])=>[c,Number(String(v).replaceAll(",",""))]));
-   const sz=rows.filter(x=>x.exchange==="SZSE");
-   const diff=sz.filter(x=>m.get(x.code)!==x.previousComparableShares);
-   console.log("AUDIT SZ",sz.length,"mismatch",diff.length,"sample",m.get("159822"),"dates",JSON.stringify([...new Set(records.slice(1).map(r=>r[0]))]).slice(0,60));
-   if(records.length>700)break;
-  }catch(e){console.log("AUDIT XLSX error",e.cause?.code||e.message.slice(0,80))}
- }
 }
 
 // Match Shanghai Composite sessions by exchange date, never by array position.
@@ -153,7 +127,7 @@ async function drawFlows(data){
     if(!rows.length || rows.at(-1)[0]!==data.tradeDate || rows.at(-1)[1]!==data.market.flow1d) throw Error();
     const n=rows.length, pos=rows.filter(r=>r[1]>0).length, neg=rows.filter(r=>r[1]<0).length;
     const valid=rows.filter(r=>Number.isFinite(r[1]));
-    const total=valid.reduce((sum,r)=>sum+Math.round(r[1]*100),0)/100;
+    const total=valid.reduce((sum,r)=>sum+Math.round(r[1]*1e8),0)/1e8;
     const fmt=v=>Math.abs(v).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2})+" 亿";
     const dir=v=>v>0?"净流入":v<0?"净流出":"净额";
     const color=v=>v>0?"var(--red)":v<0?"var(--green)":"var(--ink)";
@@ -176,7 +150,7 @@ async function drawFlows(data){
     const axis=candles.length?Array.from({length:5},(_,i)=>`<aside style="top:${25*i}%">${floor+(4-i)*tick}</aside>`).join(""):"";
 
     target.innerHTML=`
-      <div class="flow-line"><div>近${n}个交易日${valid.length<n?" · 有效"+valid.length+"日 · ":""}合计${dir(total)} <strong style="white-space:nowrap;color:${color(total)}">${fmt(total)}</strong></div>
+      <div class="flow-line"><div>近${n}个交易日${valid.length<n?" · "+valid.length+"日有效 · ":""}合计${dir(total)} <strong style="white-space:nowrap;color:${color(total)}">${fmt(total)}</strong></div>
       <div><b style="color:var(--red)">■ 净流入 ${pos} 天</b>　<b style="color:var(--green)">■ 净流出 ${neg} 天</b></div></div>
       <div class="flow-line flow-sub"><span>按净值折算（亿元）</span><span class="sh-index"></span><output></output></div>
       <div class="flow-plot" role="slider" tabindex="0" aria-label="每日净申赎，使用左右键选择日期" aria-valuemin="1" aria-valuemax="${n}">
@@ -230,7 +204,7 @@ async function drawFlows(data){
   }catch{target.textContent="历史净申赎暂不可用，请刷新重试。"}
 }
 
-page=page.replace('<section class="market-strip">', '<section id="flow60" class="panel"><div class="section-head"><div><h2>A股股票ETF净流入与净流出 · 上证指数</h2></div></div><div class="flow-body">正在读取近90个交易日数据…</div></section><section class="market-strip">')
+page=page.replace('<section class="market-strip">', '<section id="flow60" class="panel"><div class="section-head"><div><h2>A股股票ETF净申赎折算额 · 上证指数</h2></div></div><div class="flow-body">正在读取近90个交易日数据…</div></section><section class="market-strip">')
   .replace("    bind(data);","    bind(data); flowReady=drawFlows(data);")
   .replace("  function render(data){",()=>"let flowReady;\n"+drawFlows.toString()+"\n  function render(data){");
 page=page.replace('stage=createExportSnapshot($("#report"),mode);',`
