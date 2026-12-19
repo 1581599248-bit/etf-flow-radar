@@ -255,6 +255,44 @@ async function proxy(x){
  }catch{}
  return null
 }
+function brief(market,groups,etfs,auxiliary){
+ const amount=n=>Math.abs(n)<.005?"不足0.01":Math.abs(n).toFixed(2);
+ const dir=n=>n>0?"流入":"流出";
+ const flow=n=>n===0?"净额为零":"净"+dir(n)+amount(n)+"亿元";
+ const leaders=(rows,s,count=2)=>rows.filter(x=>s*x.flow1d>0).sort((a,b)=>s*(b.flow1d-a.flow1d)).slice(0,count);
+ const rows=k=>groups.filter(g=>g.kind===k);
+ const facts=(list,count=2)=>[1,-1].map(s=>{
+  const a=leaders(list,s,count);
+  return a.length?dir(s)+(count===1?"最多":"居前")+"："+a.map(x=>x.name+(s>0?"+":"−")+amount(x.flow1d)+"亿").join("、"):"无净"+dir(s)+(count===1?"产品":"组")
+ }).join("；")+"。";
+ const n=market.flow1d,t=auxiliary.net;
+ const trade=t==null?"盘中数据暂缺":!t?"盘中主动买卖净额为零":"盘中主动"+(t>0?"买入":"卖出")+"净额约"+amount(t)+"亿元";
+ const headline="A股股票ETF"+flow(n)+"，"+trade+"。";
+ const buckets=[["broad","宽基"],["style","风格策略"],["industry","行业主题"],["other","其他A股ETF"]].map(([key,label])=>{
+  const items=rows(key);
+  return {key,label,items,total:Math.round(items.reduce((v,x)=>v+x.flow1d,0)*1e12)/1e12}
+ }).filter(x=>x.items.length);
+ const sign=Math.sign(n);
+ buckets.sort((a,b)=>sign?sign*(b.total-a.total):Math.abs(b.total)-Math.abs(a.total));
+ const [main]=buckets,contrast=buckets.slice(1).sort((a,b)=>Math.abs(b.total)-Math.abs(a.total)).find(x=>x.total*main.total<0);
+ let view="";
+ if(n&&t&&auxiliary.count>=market.etfCount*.9)view=n*t<0?(n>0?"份额净申购，但盘中卖盘占优。":"份额净赎回，但盘中买盘占优。"):(n>0?"盘中买盘与净申购方向一致。":"盘中卖盘与净赎回方向一致。");
+ if(main?.total){
+  if(contrast&&main.total*n>0&&Math.abs(main.total)>Math.abs(n)&&main.key!=="other"){
+    view+=main.label+(n>0?"是主要流入方向":"是主要流出方向")+"，";
+  }
+  const s=Math.sign(main.total),names=p=>leaders(main.items,p).map(x=>x.name).join("和");
+  view+=(view.endsWith("，")?"合计":main.label)+flow(main.total);
+  if(main.key!=="other"&&main.items.length>1){
+    view+="。"+names(s)+dir(s)+"居前";
+    if(names(-s))view+="，"+names(-s)+"则净"+dir(-s)
+  }
+  view+="。";
+  if(contrast&&Math.abs(contrast.total)>=.005)view+=contrast.label+"合计"+flow(contrast.total)+"。";
+ }else view+="各类ETF净额均为零。";
+ const broad=rows("broad"),counts=[1,-1,0].map(s=>broad.filter(x=>Math.sign(x.flow1d)===s).length);
+ return {headline:headline+"\n—— "+view,facts:[counts[0]+"组流入、"+counts[1]+"组流出、"+counts[2]+"组持平。"+facts(broad),facts(rows("style")),facts(rows("industry")),facts(etfs,1)]}
+}
 async function report(){
  const {schemaVersion,status,sourceMode,tradeDate,previousTradeDate,windowStartDate,generatedAt,universeAudit}=latest;
  const meta=new Map(latest.groups.map(g=>[g.id,{...g}]));
@@ -305,15 +343,7 @@ async function report(){
   covered.add(code);turnover+=v;net+=v*(a-b)/(a+b)
  }
  const auxiliary={count:covered.size,missing:[...codes].filter(c=>!covered.has(c)),net:turnover?net/1e8:null,ratio:turnover?100*net/turnover:null};
- const mag=n=>Math.abs(n)<.005&&n!==0?"不足0.01":Math.abs(n).toFixed(2);
- const signed=n=>(n>0?"+":n<0?"−":"")+mag(n);
- function facts(rows,limit){
-  const top=sign=>rows.filter(r=>r.flow1d*sign>0).sort((a,b)=>sign*(b.flow1d-a.flow1d)).slice(0,limit).map(r=>r.name+signed(r.flow1d)+"亿").join("、")||"无";
-  const counts=[1,-1,0].map(s=>rows.filter(r=>Math.sign(r.flow1d)===s).length);
-  return (limit===2?counts[0]+"组流入、"+counts[1]+"组流出、"+counts[2]+"组持平。":"")+"流入"+(limit===2?"居前":"最大")+"为"+top(1)+"；流出"+(limit===2?"居前":"最大")+"为"+top(-1)+"。"
- }
- const biggest=etfs[0];
- const conclusion={headline:"A股股票ETF当日"+(market.flow1d===0?"净申赎持平":(market.flow1d>0?"净申购":"净赎回")+"折算"+mag(market.flow1d)+"亿元")+"。"+biggest.name+signed(biggest.flow1d)+"亿元，其余产品合计"+signed(market.flow1d-biggest.flow1d)+"亿元。\n—— "+(turnover?"盘中主动买入净额估算 "+signed(auxiliary.net)+"亿元，占覆盖成交额 "+signed(auxiliary.ratio)+"%（"+covered.size+"/"+codes.size+"只）。":"盘中内外盘数据暂缺。"),facts:[...["broad","style","industry"].map(k=>facts(groups.filter(g=>g.kind===k),2)),facts(etfs,1)]};
+ const conclusion=brief(market,groups,etfs,auxiliary);
  const pending=latest.universe.filter(x=>domestic(x)&&!codes.has(x.code)).map(x=>x.code);
  const methodology={classification:"按基金代码与名称映射，每只只计入一个观察组。行业组剔除已单列主题，其他A股组不参与排行。",flow:"日净申赎按调整后份额增减乘当日单位净值折算。5日、20日按可比端点份额差乘期末净值，不等于逐日金额之和。盘中净额按各只成交额乘（外盘−内盘）÷（外盘＋内盘）后加总，无法识别投资者身份。",return:"以组内代表ETF的20日价格涨跌幅减去"+bench.representative.code+"的同期涨跌幅，单位为百分点，不含分红再投资。",coordinates:"纵轴为5日端点金额除以5日前可比份额按本日净值折算的规模。缺少可比数据不进坐标图。",scope:"仅统计有可比份额和当日净值的A股股票ETF，剔除跨境及沪深港混合产品。"+(pending.length?"未计入（份额或净值缺失） "+pending.join("、")+"。":"")+(auxiliary.missing.length?"内外盘另缺 "+auxiliary.missing.slice(0,8).join("、")+(auxiliary.missing.length>8?"等":"")+"。":"")};
  const quality={completeUniverseCount:latest.universe.length,officialSessions:latest.quality.officialSessions,industryEtfCount:etfs.filter(x=>x.kind==="industry").length};
@@ -554,7 +584,7 @@ function clean(page){
   const money=n=>n==null?"—":n===0?"0.00亿":(n>0?"+":"−")+(Math.abs(n)<.005?"<0.01":Math.abs(n).toFixed(2))+"亿";
   const pct=`)
  .replace('n>0.05?"up":n<-0.05','n>0?"up":n<0')
- .replace('ETF份额净申赎—机构主导（一级市场）<br>ETF盘中净额—全体投资者（二级市场）','一级市场 · 份额变化按净值折算<br>二级市场 · 内外盘估算，仅供参考')
+ .replace('ETF份额净申赎—机构主导（一级市场）<br>ETF盘中净额—全体投资者（二级市场）','一级市场 · 份额变化按净值折算<br>二级市场 · 内外盘估算（覆盖${data.auxiliary.count}/${data.market.etfCount}只）')
  .replace('观察是否连续','同口径可比 ${data.market.etfCount5d} 只').replace('观察中期方向','同口径可比 ${data.market.etfCount20d} 只')
  .replace('本期统计${data.market.etfCount}只','本期${data.market.etfCount}只 · 持平${data.market.unchangedEtfCount1d}只')
  .replace('用于观察持续性','均按期末净值折算，不代表连续流入或流出')
