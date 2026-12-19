@@ -117,10 +117,45 @@ const flows=new Map();
 for(const r of august) flows.set(r.date,Number(BigInt(r.sse)+BigInt(r.szse))/1e12);
 // Enumerate archives independently so a missing publication cannot erase earlier days.
 const historyNames=await readdir(new URL("../site/data/history/",import.meta.url));
+const checks={dates:0,issues:[],mismatch:[],trading:[],missing:[],high:[],scope:new Map(),group:[],diff:[],prev:null};
+async function examine(s){
+ const a=checks,d=s.tradeDate;a.dates++;
+ if(s.schemaVersion<6)return;
+ const E=s.etfs, scope=s.universe.filter(x=>x.assetScope==="aShareStockEtf");
+ for(const x of scope){
+ if(!a.scope.has(x.code))a.scope.set(x.code,[x.name,0,0]);
+ let b=a.scope.get(x.code);b[1]++;b[2]+=(x.primaryFlow1d||0);
+ }
+ const eligible=scope.filter(x=>x.nav>0&&Number.isFinite(x.previousComparableShares));
+ const amount=eligible.reduce((sum,x)=>sum+(x.shares-x.previousComparableShares)*x.nav,0)/1e8;
+ const missing=scope.filter(x=>x.nav==null&&Number.isFinite(x.previousComparableShares)&&x.shares!==x.previousComparableShares);
+ if(missing.length)a.missing.push([d,missing.map(x=>x.code)]);
+ if(Math.abs(amount-s.market.flow1d)>.0051||eligible.length!==s.market.etfCount||new Set(E.map(x=>x.code)).size!==eligible.length)a.issues.push([d,amount,s.market.flow1d,eligible.length,E.length]);
+ for(const x of E){
+  for(const t of [1,5,20]){
+   const p=x[t===1?"previousComparableShares":"shares"+t+"dAgoComparable"];
+   if(p!=null&&Math.abs((x.shares-p)*x.nav/1e8-x["flow"+t+"d"])>.0051)a.mismatch.push([d,x.code,t]);
+  }
+  if(Math.abs(x.flow1d)>200)a.high.push([d,x.code,x.flow1d]);
+  if(a.prev?.tradeDate===s.previousTradeDate){
+   const y=a.prev.map.get(x.code);
+   if(y&&Math.abs(y.shares-x.previousComparableShares)>.1)a.diff.push([d,x.code,y.shares,x.previousComparableShares]);
+  }
+ }
+ a.prev={tradeDate:d,map:new Map(s.universe.map(x=>[x.code,x]))};
+ let t=s.flowMetrics.secondaryMarketTradeFlow?.scopeTotals?.aShareStockEtf;
+ if(t){
+  const xs=E.filter(x=>Number.isFinite(x.secondaryTradeNetFlow1d));
+  if(xs.length!==t.etfCount||Math.abs(xs.reduce((s,x)=>s+x.secondaryTradeNetFlow1d,0)-t.netFlow1d)>.02)a.trading.push([d,xs.length,t.etfCount,t.netFlow1d]);
+ }
+ if(s.groups.reduce((s,g)=>s+g.etfCount,0)!==E.length)a.group.push(d);
+}
+
 const sessions=historyNames.filter(x=>/^\d{4}-\d{2}-\d{2}\.json$/.test(x)).map(x=>x.slice(0,10))
   .filter(d=>d>="2026-08-12"&&d<end).sort();
 for(const day of [...sessions,end]){
   const snap=day===end?latest:await readSnapshot("history/"+day);
+  await examine(snap);
   const legacy=snap.schemaVersion===5 && snap.market?.name==="A股股票ETF统计范围";
   const valid=snap.tradeDate===day && snap.status==="verified" && snap.sourceMode==="REAL" &&
     (legacy||snap.market?.name==="A股股票ETF") && Number.isFinite(snap.market.flow1d);
@@ -132,6 +167,8 @@ for(const day of [...sessions,end]){
     flows.set(prev,value);
   }
 }
+for(const [k,v] of Object.entries(checks))if(Array.isArray(v))console.log("HIST",k,v.length,JSON.stringify(v.slice(0,18)));
+console.log("SCOPE",JSON.stringify([...checks.scope].filter(([c,[n]])=>/港|中概|恒生(?!A)|AH|海外|纳指|H股/.test(n)||/^51[37]|^52/.test(c)).map(([c,[n,k,f]])=>[c,n,k,f.toFixed(2)])));
 const series=[...flows].filter(([d])=>d>=START&&d<=end).sort(([a],[b])=>a.localeCompare(b));
 if(series[0]?.[0]!==START||series.at(-1)?.[0]!==end)throw Error("Invalid ETF chart dates");
 
