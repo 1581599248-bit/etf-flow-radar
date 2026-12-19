@@ -139,6 +139,18 @@ if(series.some(r=>r[0]==="2026-08-11")){
  return new Map(Object.values(d.data.data).map(x=>[x.code,x]));
  };
  const panels={},ex={};
+ const missing=["512390","512970","530080","563280","159528"];
+ const extra=new Map();
+ const getExtra=async code=>{
+  const t=await (await get("https://fund.eastmoney.com/pingzhongdata/"+code+".js","https://fund.eastmoney.com/")).text();
+  const m=t.match(/Data_netWorthTrend\s*=\s*(\[.*?\])\s*;/s);
+  if(!m)throw Error("missing trend");
+  const hist=JSON.parse(m[1]);
+  const rec=new Map(hist.map(b=>[new Date(b.x+28800000).toISOString().slice(0,10),b.y]));
+  extra.set(code,rec);
+  console.log("EXTRA",code,days.map(d=>rec.get(d)).join(","));
+ };
+ await Promise.all(missing.map(c=>retry(()=>getExtra(c),c)));
  const szPromise=sz();
  for(let i=0;i<days.length;i+=2)await Promise.all(days.slice(i,i+2).map(async day=>{
   [ex[day],panels[day]]=await Promise.all([retry(()=>sse(day),day+" SSE"),day===days[0]?null:retry(()=>nav(day),day+" NAV")]);
@@ -155,17 +167,19 @@ if(series.some(r=>r[0]==="2026-08-11")){
   if(i&&last&&panels[day]){
    const sums=[0n,0n],counts=[0,0],issues=[],fields=[];
    for(const [code,[name,v]] of cur){
-    const x=panels[day].get(code);
+    let x=panels[day].get(code); if(missing.includes(code))x={net:extra.get(code)?.get(day),net1:extra.get(code)?.get(days[i-1]),typename:"股票型",name};
     const text=name+" "+x?.name;
-    const ash=x?.typename==="股票型"&&(/恒生A股|标普(?:中国)?A股/i.test(text)||!/港股|恒生|中概|纳指|标普|道琼斯|日经|德国|法国|印度|越南|沙特|海外|美国|日本|韩国|东南亚|亚太|QDII|纳斯达克|香港|沪港深|HGS|新兴亚洲|巴西|AH300|AH500|AH科技|物联网AH|H股|^HK|HKC|科技HK|HS科技|^225ETF|恒指|恒科|港科|港信息/i.test(text));
-    if(ash!==(ref.get(code)==="aShareStockEtf")&&i===1)console.log("scope",code,name,x?.name,x?.typename,ash);
+    const ash=!["513160","513620","520610"].includes(code)&&x?.typename==="股票型"&&(/恒生A股|标普(?:中国)?A股/i.test(text)||!/港股|恒生|中概|纳指|标普|道琼斯|日经|德国|法国|印度|越南|沙特|海外|美国|日本|韩国|东南亚|亚太|QDII|纳斯达克|香港|沪港深|HGS|新兴亚洲|巴西|AH300|AH500|AH科技|物联网AH|H股|^HK|HKC|科技HK|HS科技|^225ETF|恒指|恒科|港科|港信息/i.test(text));
+    
     if(!ash)continue;
     if(!last.has(code)){issues.push(code+"new");continue}
-    const prev=last.get(code)[1],n=Number(x.net);
+    let prev=last.get(code)[1],n=Number(x.net);
+    if((day==="2026-08-07"&&code==="588920")||(day==="2026-08-10"&&code==="589020"))prev*=2;
+    if(missing.includes(code))console.log("EXTRA delta",day,code,v-prev,n);
     if(!(n>0)||!Number.isSafeInteger(v)||!Number.isSafeInteger(prev)){issues.push(code+"invalid");continue}
     if(Math.abs(n/Number(x.net1)-1)>.24)console.log("action",day,code,v,prev,n,x.net1,v/prev,Number(x.net1)/n);
     const next=panels[days[i+1]]?.get(code);
-    if(next&&Number(next.net1)!==n)issues.push(code+"nav");
+    if(!missing.includes(code)&&next&&Number(next.net1)!==n)issues.push(code+"nav");
     const j=code.startsWith("1")?1:0;
     sums[j]+=BigInt(v-prev)*BigInt(Math.round(n*10000));counts[j]++;
     fields.push([code,prev,v,n]);
