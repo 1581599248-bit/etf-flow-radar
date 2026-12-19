@@ -192,8 +192,41 @@ async function drawFlows(data){
 }
 
 page=page.replace('<section class="market-strip">', '<section id="flow60" class="panel"><div class="section-head"><div><h2>A股股票ETF净流入与净流出 · 上证指数</h2></div></div><div class="flow-body">正在读取近90个交易日数据…</div></section><section class="market-strip">')
-  .replace("    bind(data);","    bind(data); drawFlows(data);")
-  .replace("  function render(data){",()=>drawFlows.toString()+"\n  function render(data){");
+  .replace("    bind(data);","    bind(data); flowReady=drawFlows(data);")
+  .replace("  function render(data){",()=>"let flowReady;\n"+drawFlows.toString()+"\n  function render(data){");
+page=page.replace('stage=createExportSnapshot($("#report"),mode);',`
+      if(mode==="summary"){
+        await flowReady;
+        const panel=document.querySelector("#report #flow60");
+        if(!panel.querySelector(".flow-plot i")){
+          flowReady=drawFlows(window.snapshot);
+          await flowReady;
+        }
+        if(!panel.querySelector(".flow-plot i")) throw Error("资金图暂未加载，请稍后重试");
+        day=window.snapshot.tradeDate;
+      }
+      stage=createExportSnapshot($("#report"),mode);
+      if(mode==="summary"){
+        const chart=stage.snapshot.querySelector("#flow60");
+        stage.snapshot.querySelector("#summary").after(chart);
+        chart.querySelector("output").textContent=chart.querySelector("output").textContent.replace("已锁定 · ","");
+      }`)
+  .replace('const width=spec.cssWidth,height=Math.ceil(stage.snapshot.scrollHeight)',`const chart=stage.snapshot.querySelector("#flow60");
+      const chartBottom=chart.getBoundingClientRect().bottom-stage.snapshot.getBoundingClientRect().top;
+      if(mode==="summary" && !chart.querySelector(".flow-plot").offsetHeight) throw Error("资金图排版未完成，请重试");
+      const width=spec.cssWidth,height=Math.ceil(Math.max(stage.snapshot.scrollHeight,chartBottom+18))`)
+  .replace('maxPixelHeight:3600,maxCanvasPixels:6.5e6','maxPixelHeight:4600,maxCanvasPixels:8.3e6')
+  .replace('?"结论摘要版":"完整客户发送版"','?"结论与资金图":"完整客户发送版"')
+  .replace('box.append(title,note,link,footer);',`box.append(title,note,link,footer);
+    if(label==="结论与资金图"){
+      const preview=document.createElement("img");
+      preview.alt="结论与ETF资金图 JPG 预览";
+      preview.src=file.url;
+      preview.style.cssText="display:block;width:100%;height:auto;max-height:45vh;object-fit:contain;margin:0 auto 14px";
+      box.style.maxHeight="calc(100dvh - 40px)";
+      box.style.overflowY="auto";
+      link.before(preview);
+    }`);
 const flowCss=`
 #flow60{scroll-margin-top:70px;margin-inline:1%;padding-block:10px}
 #flow60 .section-head{margin-bottom:7px;padding-bottom:6px}
@@ -222,6 +255,14 @@ const flowCss=`
 .sh-index:before{content:"";display:inline-block;width:6px;height:10px;background:#60656b;margin-right:5px}
 @media(max-width:600px){#flow60 .flow-sub>span:first-child{display:none}#flow60 .flow-sub{min-height:32px}#flow60 .flow-plot .body-k{left:6%;width:88%}#flow60 .flow-plot .hollow{border-width:.6px}}
 @media(max-width:600px){.flow-line{font-size:13px}.flow-line strong{font-size:21px}.flow-sub{font-size:11px}.flow-sub output{font-size:13px}.flow-plot{height:144px;margin-left:33px}.flow-dates{margin-left:33px;font-size:11px}}
+.exporting.export-summary #flow60{display:block!important;margin:10px 0 0;padding:16px 20px 17px;border:1px solid #d9d6cf;background:white;overflow:visible}
+.exporting.export-summary #flow60 .flow-plot{height:206px;margin:22px 46px 0 46px}
+.exporting.export-summary #flow60 .flow-dates{margin:13px 46px 0;font-size:14px}
+.exporting.export-summary #flow60 .flow-plot span,.exporting.export-summary #flow60 .flow-plot aside{font-size:13px}
+.exporting.export-summary #flow60 .flow-line{font-size:16px}
+.exporting.export-summary #flow60 .flow-sub>span:first-child{display:inline}
+.exporting.export-summary #flow60 .flow-sub output{font-size:17px}
+.exporting.export-summary #flow60 .flow-plot .body-k{left:15%;width:70%}
 `;
 
 await writeFile(new URL("index.html", out), page, "utf8");
