@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: a-share-options-radar
+    runtime: python
+    region: singapore
+    plan: free
+    branch: a-share-options-radar
+    buildCommand: npm ci --no-audit && npm run build && pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
+      - key: NODE_VERSION
+        value: 22.16.0
