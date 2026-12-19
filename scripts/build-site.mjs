@@ -75,21 +75,30 @@ if(series.some(r=>r[0]==="2026-12-11" && r[1]===null)){
  };
  await Promise.all([
   async()=>{
-   const a=await (await get("https://query.sse.com.cn/commonQuery.do?isPagination=true&pageHelp.pageSize=10000&pageHelp.pageNo=1&pageHelp.beginPage=1&pageHelp.cacheSize=1&pageHelp.endPage=1&sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L&STAT_DATE="+day,"https://www.sse.com.cn/")).json();
-   const m=new Map(a.result.filter(x=>x.STAT_DATE===day).map(x=>[x.SEC_CODE,Math.round(Number(x.TOT_VOL)*10000)]));
-   console.log("AUDIT SSE",m.size,rows.filter(x=>x.exchange==="SSE"&&m.get(x.code)!==x.previousComparableShares).length);
-  },
-  async()=>{
    const a=await (await get("https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&CATALOGID=scsj_fund_jjgm&TABKEY=tab1&txtStart="+day+"&txtEnd="+day+"&jjlb=ETF&pageSize=5000","https://www.szse.cn/market/fund/volume/etf/index.html")).json();
-   console.log("AUDIT SZ",a[0].data.length,JSON.stringify(a[0].data[0]).slice(0,175),a[0].metadata.pagecount);
+   const table=a[0], first=table.data[0];
+   const results=table.data;
+   console.log("AUDIT SZ",results.length,JSON.stringify(first).slice(0,135),table.metadata.pagecount);
+   const codes=rows.filter(x=>x.exchange==="SZSE");
+   const matches=codes.filter(x=>results.some(y=>Object.values(y).some(v=>String(v).includes(x.code))&&Object.values(y).some(v=>Number(String(v).replaceAll(",",""))===x.previousComparableShares)));
+   console.log("AUDIT SZ matched",matches.length,codes.length);
   },
   async()=>{
-   const a=await (await get("https://fund.10jqka.com.cn/data/Net/info/ETF_rate_desc_"+day+"_0_1_9999_0_0_0_jsonp_g.html","https://fund.10jqka.com.cn/")).text();
-   const d=JSON.parse(a.slice(a.indexOf("{"),a.lastIndexOf("}")+1));
-   const m=new Map(Object.values(d.data.data).map(x=>[x.code,Number(x.net)]));
-   console.log("AUDIT NAV",m.size,rows.filter(x=>m.get(x.code)!==x.previousNav).length);
+   const a=await (await get("https://szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&CATALOGID=scsj_fund_jjgm&TABKEY=tab1&txtStart="+day+"&txtEnd="+day+"&jjlb=ETF&pageSize=5000","https://www.szse.cn/market/fund/volume/etf/index.html")).json();
+   const table=a[0], first=table.data[0];
+   const results=table.data;
+   console.log("AUDIT SZ",results.length,JSON.stringify(first).slice(0,135),table.metadata.pagecount);
+   const codes=rows.filter(x=>x.exchange==="SZSE");
+   const matches=codes.filter(x=>results.some(y=>Object.values(y).some(v=>String(v).includes(x.code))&&Object.values(y).some(v=>Number(String(v).replaceAll(",",""))===x.previousComparableShares)));
+   console.log("AUDIT SZ matched",matches.length,codes.length);
+  },
+  async()=>{
+    const {execFileSync}=await import("node:child_process");
+    const text=execFileSync("curl",["-fsS","--max-time","18","-A","Mozilla/5.0","-e","https://www.szse.cn/market/fund/volume/etf/index.html","https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&CATALOGID=scsj_fund_jjgm&TABKEY=tab1&txtStart="+day+"&txtEnd="+day+"&jjlb=ETF&pageSize=5000"],{encoding:"utf8",maxBuffer:2000000});
+    const a=JSON.parse(text);
+    console.log("AUDIT SZcurl",a[0].data.length,JSON.stringify(a[0].data[0]).slice(0,146),a[0].metadata.pagecount);
   }
- ].map((fn,i)=>fn().catch(e=>console.warn("AUDIT error",i,e.message.slice(0,80)))));
+ ].map((fn,i)=>fn().catch(e=>console.warn("AUDIT error",i,e.cause?.code||e.message.slice(0,100)))));
 }
 
 // Match Shanghai Composite sessions by exchange date, never by array position.
