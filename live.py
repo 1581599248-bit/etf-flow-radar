@@ -32,7 +32,7 @@ def chain(job):
    assert a['info']['relate']==under[p]
    for v in a['up']+a['down']:
     code=v[-1].upper()
-    if code.startswith(p+m):rows.append([code,a['info']['expire_date'],code[6],float(code[7:]),float(v[1]),float(v[3]),int(v[5]),None,None,'M',float(v[2])])
+    if code.startswith(p+m):rows.append([code,a['info']['expire_date'],code[6],float(code[7:]),float(v[1]) if v[1]!='-' else 0,float(v[3]) if v[3]!='-' else 0,int(v[5]),None,None,'M',float(v[2]) if v[2]!='-' else None])
   if rows:save(ROOT/('chain'+p+m),rows)
   return p,m,len(rows)
  except Exception as e:return p,m,str(e)[:60]

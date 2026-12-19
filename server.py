@@ -28,9 +28,19 @@ if previous:
   if v['date']>data['snap'][p]['date']:data['snap'][p]=v
 state={'time':None,'error':None,'spot':{},'options':{},'db':db.dialect.name,'rate':R}
 def calculate(a):return {p:series(a['prices'][k],a['history'][p]) for p,k in under.items()}
-curves=calculate(data)
+from fastapi.responses import Response
+from extra import supplement
+def encode(result):return gzip.compress(json.dumps({'markets':markets,'series':result},ensure_ascii=False,separators=(',',':')).encode(),3)
+pre=Path('market.b64')
+cached=base64.b64decode(pre.read_text()) if pre.exists() and not previous else encode(calculate(data))
+def add_history(batch):
+ global cached
+ for day,rows in batch.items():
+  for p,v in rows.items():data['history'][p][day]=[v,{}]
+ cached=encode(calculate(data));put('daily',data)
+ print('Added SZ records',len(batch),flush=True)
 def refresh():
- global data,curves
+ global data,cached
  a=copy.deepcopy(data)
  for k in markets:
   try:
@@ -44,7 +54,7 @@ def refresh():
  need=sorted((d for d in dates if d>=max(data['history']['IO'])),reverse=True)
  for m in sorted({d[:7] for d in need},reverse=True):
   if any(d.startswith(m) and d not in a['history']['IO'] for d in need):cff_month(m)
- for d in sorted(dates,reverse=True)[:45]:
+ for d in sorted((q for q in dates if q>=min(max(data['history'][p]) for p in ['IO','510050','159915'])),reverse=True):
   for ex,p in [('sh','510050'),('sz','159915')]:
    if d not in a['history'][p] or d==last:
     daily((ex,d))
@@ -57,8 +67,9 @@ def refresh():
   live_options(True)
   for p,z in state['options'].items():
    if p.isdigit() and z['date']==last and last in a['history'][p]:
+    z['reported']=sum(a['history'][p][last][0][2:]);z['metrics'].pop('g',None)
     a['snap'][p]=z;a['history'][p][last][1]=z['metrics']
- result=calculate(a);put('daily',a);curves=result;data=a
+ if a!=data:cached=encode(calculate(a));put('daily',a);data=a
 def live_options(full=False):
  s=spots();state['spot']=s
  jobs=[(p,m) for p in under for m in months(p,now().date())[:(7 if full else 3)]]
@@ -69,6 +80,7 @@ def live_options(full=False):
   if p.isdigit():
    if p not in s:continue
    z=etfdata(p,s)
+   z['reported']=None;z['vendor']=sum(x[4] for x in z['rows'])
   else:
    raw=[r for a in ROOT.glob('chain'+p+'*') if time.time()-a.stat().st_mtime<120 for r in read(a)]
    z=features(s[k][0],s[k][1],raw,False)
@@ -91,6 +103,9 @@ def runner():
     if last!=stamp:
      state['spot']=spots()
      if last==None or now().hour in (8,15,16,17,19,21):refresh()
+     if last==None:
+      state['time']=now().isoformat(timespec='seconds')
+      threading.Thread(target=supplement,args=(data,add_history),daemon=True).start()
      last=stamp
    state.update(time=now().isoformat(timespec='seconds'),error=None)
   except Exception as e:
@@ -103,10 +118,10 @@ async def lifespan(app):
 app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None)
 app.add_middleware(GZipMiddleware,minimum_size=1000)
 @app.get('/health')
-def health():return {'ok':True,'instruments':len(curves),'through':{p:max(t) for p,t in data['history'].items()}}
+def health():return {'ok':True,'instruments':len(under),'through':{p:max(t) for p,t in data['history'].items()}}
 @app.get('/api/market')
 def market():
- return {'markets':markets,'series':curves}
+ return Response(cached,media_type='application/json',headers={'Content-Encoding':'gzip','Vary':'Accept-Encoding'})
 @app.get('/api/status')
 def status():
  return {**{k:v for k,v in state.items() if k!='options'},'clock':now().isoformat(timespec='seconds'),'active':active(),'available':list(state['options'])}
@@ -119,6 +134,8 @@ def snapshot(p:str,d:str='',intraday:bool=False):
  if d not in data['history'][p]:return {}
  val=load('snap-'+d)
  if val:return unpack(val).get(p,{})
- if not p.isdigit() and (ROOT/('cf'+d+'.gz')).exists():return cffdata(d,data['prices'],set(data['prices']['sh000016']))[p][1]
+ if not p.isdigit():
+  if not (ROOT/('cf'+d+'.gz')).exists():cff_month(d[:7])
+  if (ROOT/('cf'+d+'.gz')).exists():return cffdata(d,data['prices'],set(data['prices']['sh000016']))[p][1]
  return {}
 app.mount('/',StaticFiles(directory='dist',html=True))

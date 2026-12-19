@@ -32,6 +32,16 @@ def pack():
   for d,a in px.items():px[d]=a[:2]
  for obj in data['snap'].values():
   for row in obj['rows']:row[-1]=None
+ for p,z in data['snap'].items():
+  if not p.isdigit():continue
+  raw=[r for path in ROOT.glob('chain'+p+'*') for r in read(path) if r[8][:10]==z['date']]
+  if not z['date'] in data['history'][p]:continue
+  r,m=data['history'][p][z['date']]
+  z['reported']=sum(r[2:]);z['vendor']=sum(row[6] for row in raw)
+  if z['vendor']!=z['reported']:m.pop('g',None)
  save(Path('bundle.json'),data)
+ from research import series
+ result={p:series(data['prices'][k],data['history'][p]) for p,k in under.items()}
+ Path('market.b64').write_text(compress({'markets':markets,'series':result}))
  Path('seed.b64').write_text(compress(data))
 if __name__=='__main__':pack()

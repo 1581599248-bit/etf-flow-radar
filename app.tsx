@@ -52,9 +52,10 @@ function Chain({z,point,index,name}){
  let peak=ks[cost.indexOf(Math.min(...cost))],ref=k=>index*k/z.spot
  return <section><div className="flex items-center justify-between flex-wrap gap-2"><h2>{point?'持仓分布':'Gamma 分布'} · {name}</h2><select value={t.exp} onChange={e=>set(e.target.value)}>{z.terms.map(x=><option key={x.exp}>{x.exp}</option>)}</select></div>
  <p>{z.date}　{z.settled?'中金所结算价':'新浪期权买卖中价'}　标的 {f(z.spot,3)}　有效定价 {t.valid}/{t.count}　全部期限剔除调整合约 {z.excluded} 份</p>
+ {z.reported!==z.vendor&&<p className="warn">持仓待核 · 交易所 {f(z.reported,0)} 张，行情源 {f(z.vendor,0)} 张。以下为行情源分布，仅作核对，不推导交易点位。</p>}
  <Plot title={name+'结构'} x={ks} bars lines={point?[['认购持仓 (张)',calls],['认沽持仓 (张)',puts]]:[['认购 GEX (亿元)',sums('C',12)],['认沽 GEX (亿元)',sums('P',12)]]}/>
- <p className="note">{point?'标准合约到期内在价值总和最低的行权价为 '+f(peak,3)+'。持仓密集区仅供观察，不能确认支撑或压力。':'两侧均按多头 Gamma 计量，代表标的变化 1% 时的对冲名义额变化规模。持仓方向未知，不计算净 Gamma 和翻转点。'}</p>
- <Table heads={['方向','行权价','指数参考值','距现价','持仓量 (张)']} rows={['认购','认沽'].flatMap((side,i)=>ks.map((k,j)=>[side,f(k,3),f(ref(k)),pct((k/z.spot-1)*100),[calls,puts][i][j]]).sort((a,b)=>+b[4]-+a[4]).slice(0,3))}/>
+ <p className="note">{z.reported!==z.vendor?'持仓不一致，暂不输出关键位和对冲规模判断。':point?'标准合约到期内在价值总和最低的行权价为 '+f(peak,3)+'。持仓密集区仅供观察，不能确认支撑或压力。':'两侧均按多头 Gamma 计量，代表标的变化 1% 时的对冲名义额变化规模。持仓方向未知，不计算净 Gamma 和翻转点。'}</p>
+ {z.reported===z.vendor&&<Table heads={['方向','行权价','指数参考值','距现价','持仓量 (张)']} rows={['认购','认沽'].flatMap((side,i)=>ks.map((k,j)=>[side,f(k,3),f(ref(k)),pct((k/z.spot-1)*100),[calls,puts][i][j]]).sort((a,b)=>+b[4]-+a[4]).slice(0,3))}/>}
  <p>按持仓量列出前三档。ETF 参考点位按指数与 ETF 同日价格比例估算，存在跟踪及分红误差。</p>
  <details><summary>合约明细 · 单击展开</summary><Table heads={['合约','行权价','持仓','成交','IV %','Delta','Gamma','Vega','Theta','Rho','GEX 亿']} rows={rows.map(r=>[r[0],r[3],r[4],r[5],r[6]!=null?f(r[6]*100):'—',...r.slice(7,13).map(v=>f(v,5))])}/></details></section>
 }
