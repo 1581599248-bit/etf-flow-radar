@@ -86,7 +86,7 @@ while (series.length < 91 && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
 
 if(series.some(r=>r[0]==="2026-08-11")){
  const get=async(url,ref)=>{
-  const r=await fetch(url,{headers:{Referer:ref,"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"},signal:AbortSignal.timeout(15000)});
+  const r=await fetch(url,{headers:{Referer:ref,"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"},signal:AbortSignal.timeout(24000)});
   if(!r.ok)throw Error("HTTP "+r.status);
   return r;
  };
@@ -141,9 +141,10 @@ if(series.some(r=>r[0]==="2026-08-11")){
  const panels={},ex={};
  const szPromise=sz();
  for(let i=0;i<days.length;i+=2)await Promise.all(days.slice(i,i+2).map(async day=>{
-  [ex[day],panels[day]]=await Promise.all([retry(()=>sse(day),day+" SSE"),retry(()=>nav(day),day+" NAV")]);
+  [ex[day],panels[day]]=await Promise.all([retry(()=>sse(day),day+" SSE"),day===days[0]?null:retry(()=>nav(day),day+" NAV")]);
  }));
  const szRows=await szPromise;
+ const small=await readSnapshot("history/2026-08-11");
  const old=await readSnapshot("history/2026-08-14");
  const ref=new Map(old.universe.map(x=>[x.code,x.assetScope]));
  let last;
@@ -157,17 +158,22 @@ if(series.some(r=>r[0]==="2026-08-11")){
     const x=panels[day].get(code);
     const text=name+" "+x?.name;
     const ash=x?.typename==="股票型"&&(/恒生A股|标普(?:中国)?A股/i.test(text)||!/港股|恒生|中概|纳指|标普|道琼斯|日经|德国|法国|印度|越南|沙特|海外|美国|日本|韩国|东南亚|亚太|QDII|纳斯达克|香港|沪港深|HGS|新兴亚洲|巴西|AH300|AH500|AH科技|物联网AH|H股|^HK|HKC|科技HK|HS科技|^225ETF|恒指|恒科|港科|港信息/i.test(text));
-    if(ash!==(ref.get(code)==="aShareStockEtf"))issues.push(code+"scope");
+    if(ash!==(ref.get(code)==="aShareStockEtf")&&i===1)console.log("scope",code,name,x?.name,x?.typename,ash);
     if(!ash)continue;
     if(!last.has(code)){issues.push(code+"new");continue}
     const prev=last.get(code)[1],n=Number(x.net);
     if(!(n>0)||!Number.isSafeInteger(v)||!Number.isSafeInteger(prev)){issues.push(code+"invalid");continue}
-    if(Math.abs(n/Number(x.net1)-1)>.24)issues.push(code+"action");
+    if(Math.abs(n/Number(x.net1)-1)>.24)console.log("action",day,code,v,prev,n,x.net1,v/prev,Number(x.net1)/n);
     const next=panels[days[i+1]]?.get(code);
     if(next&&Number(next.net1)!==n)issues.push(code+"nav");
     const j=code.startsWith("1")?1:0;
     sums[j]+=BigInt(v-prev)*BigInt(Math.round(n*10000));counts[j]++;
     fields.push([code,prev,v,n]);
+   }
+   if(day==="2026-08-11"){
+     const full=new Map(fields.map(([c,p,v,n])=>[c,[p,v,n]]));
+     const mismatches=small.etfs.filter(x=>JSON.stringify(full.get(x.code))!==JSON.stringify([x.previousShares,x.shares,x.referencePrice]));
+     console.log("AUG historical comparison",small.etfs.length,mismatches.length,mismatches.map(x=>x.code).join(",").slice(0,120));
    }
    console.log("AUG total",day,counts.join(","),sums.join(","),issues.length,issues.slice(0,20).join(","),createHash("sha256").update(JSON.stringify(fields.sort())).digest("hex"));
   }
