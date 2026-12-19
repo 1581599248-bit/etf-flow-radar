@@ -274,7 +274,7 @@ function brief(market,groups,etfs,auxiliary){
  }).join("；")+"。";
  const n=market.flow1d,t=auxiliary.net;
  const trade=t==null?"盘中数据暂缺":!t?"盘中主动买卖净额为零":"盘中主动"+(t>0?"买入":"卖出")+"净额约"+amount(t)+"亿元";
- const headline="A股股票ETF"+flow(n)+"，"+trade+"。";
+ const headline="A股ETF份额对应资金"+flow(n)+"；"+trade+"。";
  const buckets=[["broad","宽基"],["style","风格策略"],["industry","行业主题"],["other","其他A股ETF"]].map(([key,label])=>{
   const items=rows(key);
   return {key,label,items,total:Math.round(items.reduce((v,x)=>v+x.flow1d,0)*1e12)/1e12}
@@ -283,7 +283,7 @@ function brief(market,groups,etfs,auxiliary){
  buckets.sort((a,b)=>sign?sign*(b.total-a.total):Math.abs(b.total)-Math.abs(a.total));
  const [main]=buckets,contrast=buckets.slice(1).sort((a,b)=>Math.abs(b.total)-Math.abs(a.total)).find(x=>x.total*main.total<0);
  let view="";
- if(n&&t&&auxiliary.count>=market.etfCount*.9)view=n*t<0?(n>0?"份额净申购，但盘中卖盘占优。":"份额净赎回，但盘中买盘占优。"):(n>0?"盘中买盘与净申购方向一致。":"盘中卖盘与净赎回方向一致。");
+ if(n&&t&&auxiliary.count>=market.etfCount*.9)view=n*t<0?(n>0?"份额净申购，但盘中卖盘占优。":"份额净赎回，但盘中买盘占优。"):(n>0?"净流入与盘中买盘方向一致。":"净流出与盘中卖盘方向一致。");
  if(main?.total){
   if(contrast&&main.total*n>0&&Math.abs(main.total)>Math.abs(n)&&main.key!=="other"){
     view+=main.label+(n>0?"是主要流入方向":"是主要流出方向")+"，";
