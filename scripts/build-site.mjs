@@ -245,13 +245,20 @@ function state(r){
  if(!v||!f)return (v===0?"持平基准":v>0?"跑赢":"跑输")+"·"+(!f?"净额为零":f>0?"流入":"流出");
  return v>0?(f>0?"跑赢且流入":"跑赢但流出"):(f>0?"跑输但流入":"跑输且流出")
 }
-async function proxy(x){
+async function proxy(x,backup=false){
  try{
  const code=(x.exchange==="SSE"?"sh":"sz")+x.code;
  const url="https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param="+code+",day,"+latest.windowStartDate+","+end+",60,";
  const data=(await (await fetch(url,{signal:AbortSignal.timeout(6500)})).json()).data[code].day;
  const close=date=>Number(data.find(row=>row[0]===date)?.[2]);
  if(close(end)>0&&close(latest.windowStartDate)>0)return +((close(end)/close(latest.windowStartDate)-1)*100).toFixed(2)
+ }catch{}
+ if(backup)try{
+   const code=(x.exchange==="SSE"?"sh":"sz")+x.code;
+   const url="https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol="+code+"&scale=240&ma=no&datalen=90";
+   const bars=await (await fetch(url,{signal:AbortSignal.timeout(7000)})).json();
+   const close=date=>Number(bars.find(row=>row.day===date)?.close);
+   if(close(end)>0&&close(latest.windowStartDate)>0)return +((close(end)/close(latest.windowStartDate)-1)*100).toFixed(2)
  }catch{}
  return null
 }
@@ -312,7 +319,7 @@ async function report(){
   if(!rows.length)return;
   const orig=rows.find(e=>e.code===g.representative?.code);
   const rep=orig||rows.reduce((a,b)=>a.aum>b.aum?a:b);
-  const ret=orig&&Number.isFinite(g.return20d)?g.return20d:await proxy(rep);
+  const ret=orig&&Number.isFinite(g.return20d)?g.return20d:await proxy(rep,true);
   const relativeReturn20d=ret==null||!Number.isFinite(bench.return20d)?null:+(ret-bench.return20d).toFixed(2);
   const gross=rows.reduce((s,e)=>s+Math.abs(e.flow1d),0);
   const r={id,name,kind,parent,...summarize(rows),representative:{code:rep.code,name:rep.name},return20d:ret,relativeReturn20d,concentration1d:gross?100*Math.abs(rows[0].flow1d)/gross:null};
@@ -334,6 +341,7 @@ async function report(){
    }));
    console.log("PROXY CHECK",checked,JSON.stringify(diff))
  }
+ console.log("Group prices",groups.filter(g=>["dividend","sw_auto","csi_a50"].includes(g.id)).map(g=>[g.representative.code,g.return20d].join("=")).join(","));
  const order=await readSnapshot("order_flow/"+end).catch(()=>null);
  const covered=new Set();let turnover=0,net=0;
  if(order?.tradeDate===end)for(const x of order.etfs){
