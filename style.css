@@ -398,3 +398,132 @@ footer {
     padding: 9px;
   }
 }
+.brief {
+  border-top: 3px solid #2158a8;
+  padding: 18px 22px;
+}
+.briefTop,
+.levels,
+.dur {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.briefTop h2 {
+  font-size: 23px;
+  margin: 3px 0 4px;
+  color: #143769;
+}
+.dur {
+  padding: 3px;
+  border: 1px solid #dce4ee;
+  background: #f3f6fa;
+  border-radius: 8px;
+  gap: 2px;
+}
+.dur button {
+  font-size: 12px;
+  background: transparent;
+  padding: 6px 14px;
+  border-radius: 5px;
+}
+.dur button[aria-pressed="true"] {
+  background: #234f92;
+  color: white;
+}
+.parts {
+  display: grid;
+  grid-template-columns: 1.1fr 1.1fr 0.85fr;
+  gap: 18px;
+  margin: 15px 0;
+}
+.parts > div + div {
+  padding-left: 18px;
+  border-left: 1px solid #e5eaf1;
+}
+.parts p,
+.match p {
+  margin: 5px 0 0;
+  color: #445771;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.parts strong {
+  display: block;
+  font-size: 20px;
+  letter-spacing: 0.2px;
+  margin-top: 4px;
+  color: #2457a7;
+}
+.levels {
+  background: #f1f6fd;
+  border-radius: 6px;
+  padding: 11px 14px;
+  color: #527097;
+  font-size: 13px;
+}
+.levels b {
+  color: #1c416f;
+  margin-left: 4px;
+}
+.match {
+  margin-top: 14px;
+}
+.match summary {
+  padding: 0;
+  font-size: 12px;
+}
+@media (max-width: 700px) {
+  .parts {
+    display: block;
+    margin: 10px 0;
+  }
+  .parts > div + div {
+    border-left: none;
+    padding: 8px 0 0;
+  }
+  .parts strong {
+    display: inline;
+    font-size: 16px;
+    margin-left: 10px;
+  }
+  .parts p,
+  .match p {
+    font-size: 13px;
+    margin: 2px 0;
+  }
+  .briefTop h2 {
+    font-size: 19px;
+  }
+  .brief {
+    padding: 12px 14px;
+  }
+  .levels {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    font-size: 11px;
+    padding: 8px;
+  }
+  .levels span {
+    display: flex;
+    flex-direction: column;
+  }
+  .levels b {
+    font-size: 14px;
+    margin-left: 0;
+  }
+  .dur button {
+    padding: 4px 12px;
+  }
+  nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0;
+  }
+  nav button {
+    padding: 6px 3px;
+    font-size: 12px;
+  }
+}
