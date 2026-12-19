@@ -54,7 +54,7 @@ const START="2026-08-03";
 const readSnapshot = async name => JSON.parse(await readFile(new URL("../site/data/"+name+".json",import.meta.url),"utf8"));
 const latest=await readSnapshot("latest");
 const end=latest.tradeDate;
-const flows=new Map();
+const flows=new Map(),missingNav=new Map();
 // Domestic rollups from 8d26abdc40efe7263c7c4f767ad2f3c70c19d61b, 0.0001 yuan.
 const august=[
  {
@@ -191,7 +191,7 @@ function leaf(e){
  if(/^(563000|159602|159601|560050)$/.test(c))return "msci_a";
  if(/增强/.test(n))return "enhanced";
  if(/红利低波/.test(n))return "dividend_lowvol";
- if(/央企红利|红利质量|质量红利/.test(n))return "dividend";
+ if(/央企红利|国企红利|标普A股红利|红利质量|质量红利/.test(n))return "dividend";
  if(/人工智能/.test(n))return "comp_ai";
  if(/科创创业|双创50/.test(n))return "dual_innovation50";
  if(/科创100ETF/.test(n))return "star100";
@@ -215,8 +215,10 @@ function historical(snap){
    if(e.previousComparableShares==null||e.shares===e.previousComparableShares)continue;
    const nav=e.nav||supplement[snap.tradeDate+e.code];
    if(!nav){
-     console.warn("Excluded pending NAV",snap.tradeDate,e.code,e.shares,e.previousComparableShares);
+     missingNav.set(snap.tradeDate,[...(missingNav.get(snap.tradeDate)||[]),e.code]);console.warn("Excluded pending NAV",snap.tradeDate,e.code,e.shares,e.previousComparableShares);
      if(e.code==="512390"&&snap.tradeDate==="2026-10-26")continue; // termination, no dealing NAV
+     if(snap.tradeDate>end)throw Error("Unexpected future date");
+     if(snap.tradeDate>"2026-12-18")continue;
      return null
    }
    sum+=units({...e,nav},"previousComparableShares");
@@ -256,8 +258,8 @@ async function proxy(x){
 async function report(){
  const {schemaVersion,status,sourceMode,tradeDate,previousTradeDate,windowStartDate,generatedAt,universeAudit}=latest;
  const meta=new Map(latest.groups.map(g=>[g.id,{...g}]));
- meta.get("comp_ai").name="人工智能与算力";
- meta.get("msci_a").name="MSCI中国A股系列";
+ if(meta.has("comp_ai"))meta.get("comp_ai").name="人工智能与算力";
+ if(meta.has("msci_a"))meta.get("msci_a").name="MSCI中国A股系列";
  const etfs=latest.etfs.filter(domestic).map(e=>{
   const g=meta.get(leaf(e))||meta.get("other_a_share_stock_etf");
   const {code,name,exchange,shares,nav,previousComparableShares,shares5dAgoComparable,shares20dAgoComparable}=e;
@@ -266,6 +268,7 @@ async function report(){
  const codes=new Set(etfs.map(e=>e.code)),market=summarize(etfs);
  if(codes.size!==etfs.length||market.flow1d!==flows.get(end))throw Error("Daily total mismatch "+market.flow1d+" vs "+flows.get(end));
  const bench=meta.get("hs300");
+ if(!bench||!etfs.some(e=>e.groupId===bench.id&&e.code===bench.representative?.code))throw Error("Missing benchmark");
  const groups=(await Promise.all([...meta.values()].map(async g=>{
   const {id,name,kind,parent}=g,rows=etfs.filter(e=>e.groupId===id);
   if(!rows.length)return;
@@ -279,6 +282,19 @@ async function report(){
  }))).filter(Boolean).sort((a,b)=>b.flow1d-a.flow1d);
  for(const p of ["1d","5d","20d"]){
   if(Math.abs(groups.reduce((n,g)=>n+g["flow"+p],0)-market["flow"+p])>1e-7||groups.reduce((n,g)=>n+g["etfCount"+p],0)!==market["etfCount"+p])throw Error("Group reconciliation "+p)
+ }
+ // Independently check the archived price proxies on the baseline release.
+ if(end==="2026-12-18"){
+   const queue=groups.slice(),diff=[];let checked=0;
+   await Promise.all(Array.from({length:5},async()=>{
+    while(queue.length){
+     const g=queue.shift(),v=await proxy(etfs.find(x=>x.code===g.representative.code));
+     if(v==null)continue;
+     checked++;
+     if(g.return20d==null||Math.abs(v-g.return20d)>.011)diff.push([g.id,g.representative.code,v,g.return20d])
+    }
+   }));
+   console.log("PROXY CHECK",checked,JSON.stringify(diff))
  }
  const order=await readSnapshot("order_flow/"+end).catch(()=>null);
  const covered=new Set();let turnover=0,net=0;
@@ -360,7 +376,10 @@ for(const [url,parse] of feeds){
     if(quotes.size===dates.size) break;
   }catch(err){console.warn("SHCOMP",new URL(url).hostname,err.message)}
 }
-for(const row of series) row[3]=quotes.get(row[0])||null;
+for(const row of series){
+ row[2]=missingNav.get(row[0])||null;
+ row[3]=quotes.get(row[0])||null;
+}
 await writeFile(new URL("data/flows.json",out), JSON.stringify(series));
 console.log("Daily ETF flow rows:",series.length);
 const recent=series;
@@ -419,7 +438,8 @@ async function drawFlows(data){
       const [,v,e]=rows[index];
       const value=v===null?label(index)+" 暂无可比数据":label(index)+" "+dir(v)+" "+fmt(v);
       const out=target.querySelector("output");
-      out.textContent=(locked?"已锁定 · ":"")+value;
+      out.textContent=(locked?"已锁定 · ":"")+value+(e?.length?"（剔除"+e.length+"只缺净值）":"");
+      out.title=e?.join("、")||"";
       out.style.color=color(v);
       const q=rows[index][3], info=target.querySelector(".sh-index");
       info.textContent=q?"上证指数 "+q[3].toFixed(2)+" 点":"上证指数 暂缺";
@@ -458,7 +478,7 @@ page=page.replace('<section class="market-strip">', '<section id="flow60" class=
   .replace("    bind(data);","    bind(data); flowReady=drawFlows(data);")
   .replace("  function render(data){",()=>"let flowReady;\n"+drawFlows.toString()+"\n  function render(data){");
 page=page.replace('stage=createExportSnapshot($("#report"),mode);',`
-      if(mode==="summary"){
+      {
         await flowReady;
         const panel=document.querySelector("#report #flow60");
         if(!panel.querySelector(".flow-plot i")){
