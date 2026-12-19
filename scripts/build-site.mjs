@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const out = new URL("../dist/", import.meta.url);
 let page = await readFile(new URL("../site/index.html", import.meta.url), "utf8");
@@ -29,8 +29,6 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 await cp(new URL("../site/data/", import.meta.url), new URL("data/", out), { recursive: true });
 
-// Publish a small rolling series alongside latest.json, including the previous
-// session so a tab left open through a deployment can refresh independently.
 // 2026-12-11 primary subscriptions only. No replacement daily report.
 // Exact source fields were reconciled with SSE TOT_VOL, SZSE ETF daily
 // scale (units) and THS net for Dec 11. Dec 10 is the verified base.
@@ -52,20 +50,40 @@ function dec11Flow(before,after){
   return Number(units)/1e12;
 }
 
-const series = [];
+const START="2026-08-03";
 const readSnapshot = async name => JSON.parse(await readFile(new URL("../site/data/"+name+".json",import.meta.url),"utf8"));
-let snap = await readSnapshot("latest");
-let date = snap.tradeDate;
-while (series.length < 91 && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-  if (snap.tradeDate!==date || snap.status!=="verified" || snap.sourceMode!=="REAL") break;
-  if(date==="2026-08-11" && snap.schemaVersion===3){
+const latest=await readSnapshot("latest");
+const end=latest.tradeDate;
+const flows=new Map();
+// Aug 3–5: reproduce with scripts/build-site.mjs at 5c9da005faa7f747af9944584842f68c273884d2.
     // Archived August exchange/NAV rollups, in 0.0001 CNY units.
-    // Reproduction: scripts/build-site.mjs at 813c3ecbd7be5cff406ed89ea1a3245b2e68cbc8.
-    // SSE daily ETF units, SZSE daily workbook, THS NAV + Eastmoney histories.
-    // 588920 (Aug 7), 589020 (Aug 10): multiply previous units by two.
-    // Omit new listings with no previous session. Hash of sorted [code,
-    // comparable prior units, current units, NAV] retained for revalidation.
+// Reproduction: scripts/build-site.mjs at 813c3ecbd7be5cff406ed89ea1a3245b2e68cbc8.
+// SSE daily ETF units, SZSE daily workbook, THS NAV + Eastmoney histories.
+// 588920 (Aug 7), 589020 (Aug 10): multiply previous units by two.
+// Omit new listings with no previous session. Hash of sorted [code,
+// comparable prior units, current units, NAV] retained for revalidation.
     const august = [
+  {
+    "date": "2026-08-03",
+    "counts": "693,551",
+    "sse": "216282105650000",
+    "szse": "72782661900000",
+    "sha256": "0babcf792c798640035726e0772f40ab4807b534f7f9d83041b910ac50277be2"
+  },
+  {
+    "date": "2026-08-04",
+    "counts": "695,551",
+    "sse": "-149948833400000",
+    "szse": "-90073263400000",
+    "sha256": "dac86b6496b00b1cb6f158a663ee1806c0a3139953f88662108ce8af19cba5a0"
+  },
+  {
+    "date": "2026-08-05",
+    "counts": "696,551",
+    "sse": "-246589145650000",
+    "szse": "-58219019800000",
+    "sha256": "1b62608b9dcfb57a86f28922ec57145b1a1946e671aa94026c482ad26ddb6c25"
+  },
   {
     "date": "2026-08-06",
     "counts": "697,552",
@@ -95,154 +113,44 @@ while (series.length < 91 && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     "sha256": "3347b4e0b293cb2eddcc749d049df18fc4e5707bf547b79016af1be6c417539a"
   }
 ];
-    for(const r of [...august].reverse()){
-      if(series.length>=91) break;
-      const value=Number(BigInt(r.sse)+BigInt(r.szse))/1e12;
-      series.unshift([r.date,value]);
-    }
-    break;
-  }
+
+for(const r of august) flows.set(r.date,Number(BigInt(r.sse)+BigInt(r.szse))/1e12);
+// Enumerate archives independently so a missing publication cannot erase earlier days.
+const historyNames=await readdir(new URL("../site/data/history/",import.meta.url));
+const sessions=historyNames.filter(x=>/^\d{4}-\d{2}-\d{2}\.json$/.test(x)).map(x=>x.slice(0,10))
+  .filter(d=>d>="2026-08-12"&&d<end).sort();
+for(const day of [...sessions,end]){
+  const snap=day===end?latest:await readSnapshot("history/"+day);
   const legacy=snap.schemaVersion===5 && snap.market?.name==="A股股票ETF统计范围";
-  if ((!legacy && snap.market?.name!=="A股股票ETF") || !Number.isFinite(snap.market?.flow1d)) break;
-  series.unshift([date,snap.market.flow1d]);
-  const next = snap.previousTradeDate;
-  if (!next || next>=date) break;
-  try {
-    snap = await readSnapshot("history/"+next);
-    date = next;
-  } catch (err) {
-    if (err.code!=="ENOENT") throw err;
-    if (date!=="2026-12-14" || next!=="2026-12-11") break;
-    const before=await readSnapshot("history/2026-12-10");
-    series.unshift([next,dec11Flow(before,snap)]);
-    snap=before;
-    date=before.tradeDate;
+  const valid=snap.tradeDate===day && snap.status==="verified" && snap.sourceMode==="REAL" &&
+    (legacy||snap.market?.name==="A股股票ETF") && Number.isFinite(snap.market.flow1d);
+  flows.set(day,valid?snap.market.flow1d:null);
+  const prev=snap.previousTradeDate;
+  if(valid&&prev>=START&&prev<day&&!flows.has(prev)){
+    const value=prev==="2026-12-11"&&flows.has("2026-12-10")?
+      dec11Flow(await readSnapshot("history/2026-12-10"),snap):null;
+    flows.set(prev,value);
   }
 }
-
-if(series.some(r=>r[0]==="2026-08-11")){
- const get=async(url,ref)=>{
-  const r=await fetch(url,{headers:{Referer:ref,"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"},signal:AbortSignal.timeout(24000)});
-  if(!r.ok)throw Error("HTTP "+r.status);
-  return r;
- };
- const {inflateRawSync}=await import("node:zlib");
- const extract=(buf,path)=>{
-   const end=buf.lastIndexOf(Buffer.from("504b0506","hex"));
-   if(end<0)throw Error("invalid workbook");
-   let p=buf.readUInt32LE(end+16);
-   while(buf.readUInt32LE(p)===0x02014b50){
-     const len=buf.readUInt16LE(p+28);
-     if(buf.toString("utf8",p+46,p+46+len)===path){
-       const h=buf.readUInt32LE(p+42);
-       const start=h+30+buf.readUInt16LE(h+26)+buf.readUInt16LE(h+28);
-       const data=buf.subarray(start,start+buf.readUInt32LE(p+20));
-       return (buf.readUInt16LE(p+10)===8?inflateRawSync(data,{maxOutputLength:8000000}):data).toString();
-     }
-     p+=46+len+buf.readUInt16LE(p+30)+buf.readUInt16LE(p+32);
-   }
-   return "";
- };
-
- const days=["2026-07-31","2026-08-03","2026-08-04","2026-08-05","2026-08-06"];
- const retry=async(fn,k)=>{for(let i=0;i<3;i++)try{return await fn(i)}catch(e){console.log("AUG retry",k,e.cause?.code||e.message.slice(0,60))}};
- const sz=async()=>{
-  for(const host of ["www.szse.cn","szse.cn","www.szse.cn","szse.cn","www.szse.cn","szse.cn"]){
-  try{
-   const res=await get("https://"+host+"/api/report/ShowReport?SHOWTYPE=xlsx&CATALOGID=scsj_fund_jjgm&TABKEY=tab1&txtStart=2026-07-31&txtEnd=2026-08-06&jjlb=ETF&random="+Math.random(),"https://www.szse.cn/market/fund/volume/etf/index.html");
-   const buf=Buffer.from(await res.arrayBuffer());
-   const sh=extract(buf,"xl/worksheets/sheet1.xml");
-   const strings=Array.from(extract(buf,"xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g),m=>m[1].replace(/<[^>]*>/g,""));
-   const records=Array.from(sh.matchAll(/<row\b[^>]*>(.*?)<\/row>/gs),m=>Array.from(m[1].matchAll(/<c\b([^>]*)>(.*?)<\/c>/gs),c=>{
-     const v=c[2].replace(/<[^>]*>/g,"");
-     return c[1].includes('t="s"')?strings[+v]:v;
-   }));
-
-   console.log("SHENZHEN",records.length);if(records.length>3300)return records.slice(1);
-  }catch(e){console.log("AUG SZ",e.cause?.code||e.message)}
- }return [];
- };
- const sse=async day=>{
-    const a=await (await get("https://query.sse.com.cn/commonQuery.do?isPagination=true&pageHelp.pageSize=10000&pageHelp.pageNo=1&pageHelp.beginPage=1&pageHelp.cacheSize=1&pageHelp.endPage=1&sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L&STAT_DATE="+day,"https://www.sse.com.cn/")).json();
-
- if(a.result.length<800)throw Error("sse count");
- return a.result.filter(x=>x.STAT_DATE===day).map(x=>[day,x.SEC_CODE,x.SEC_NAME,Math.round(Number(x.TOT_VOL)*10000)]);
- };
- const nav=async day=>{
-    const a=await (await get("https://fund.10jqka.com.cn/data/Net/info/ETF_rate_desc_"+day+"_0_1_9999_0_0_0_jsonp_g.html","https://fund.10jqka.com.cn/")).text();
-   const d=JSON.parse(a.slice(a.indexOf("{"),a.lastIndexOf("}")+1));
-
- return new Map(Object.values(d.data.data).map(x=>[x.code,x]));
- };
- const panels={},ex={};
- const missing=["512390","512970","530080","563280","159528"];
- const extra=new Map();
- const getExtra=async code=>{
-  const t=await (await get("https://fund.eastmoney.com/pingzhongdata/"+code+".js","https://fund.eastmoney.com/")).text();
-  const m=t.match(/Data_netWorthTrend\s*=\s*(\[.*?\])\s*;/s);
-  if(!m)throw Error("missing trend");
-  const hist=JSON.parse(m[1]);
-  const rec=new Map(hist.map(b=>[new Date(b.x+28800000).toISOString().slice(0,10),b.y]));
-  extra.set(code,rec);
-  console.log("EXTRA",code,days.map(d=>rec.get(d)).join(","));
- };
- await Promise.all(missing.map(c=>retry(()=>getExtra(c),c)));
- const szPromise=sz();
- for(let i=0;i<days.length;i+=2)await Promise.all(days.slice(i,i+2).map(async day=>{
-  [ex[day],panels[day]]=await Promise.all([retry(()=>sse(day),day+" SSE"),day===days[0]?null:retry(()=>nav(day),day+" NAV")]);
- }));
- const szRows=await szPromise;
- const small=await readSnapshot("history/2026-08-11");
- const old=await readSnapshot("history/2026-08-14");
- const ref=new Map(old.universe.map(x=>[x.code,x.assetScope]));
- let last;
- for(const [i,day] of days.entries()){
-  const szDay=szRows.filter(x=>x[0]===day);
-  const cur=new Map([...(ex[day]||[]),...szDay].map(([d,c,name,v])=>[c,[name,Number(String(v).replaceAll(",",""))]]));
-  console.log("AUG inputs",day,ex[day]?.length,szDay.length,cur.size,panels[day]?.size);
-  if(i&&last&&panels[day]){
-   const sums=[0n,0n],counts=[0,0],issues=[],fields=[];
-   for(const [code,[name,v]] of cur){
-    let x=panels[day].get(code); if(missing.includes(code))x={net:extra.get(code)?.get(day),net1:extra.get(code)?.get(days[i-1]),typename:"股票型",name};
-    const text=name+" "+x?.name;
-    const ash=!["513160","513620","520610"].includes(code)&&x?.typename==="股票型"&&(/恒生A股|标普(?:中国)?A股/i.test(text)||!/港股|恒生|中概|纳指|标普|道琼斯|日经|德国|法国|印度|越南|沙特|海外|美国|日本|韩国|东南亚|亚太|QDII|纳斯达克|香港|沪港深|HGS|新兴亚洲|巴西|AH300|AH500|AH科技|物联网AH|H股|^HK|HKC|科技HK|HS科技|^225ETF|恒指|恒科|港科|港信息/i.test(text));
-    
-    if(i===1&&ref.get(code)==="aShareStockEtf"&&!ash)console.log("CHECK",code,name,x?.name);
-    if(!ash)continue;
-    if(!last.has(code)){issues.push(code+"new");continue}
-    let prev=last.get(code)[1],n=Number(x.net);
-    if((day==="2026-08-07"&&code==="588920")||(day==="2026-08-10"&&code==="589020"))prev*=2;
-    if(missing.includes(code))console.log("EXTRA delta",day,code,v-prev,n);
-    if(!(n>0)||!Number.isSafeInteger(v)||!Number.isSafeInteger(prev)){issues.push(code+"invalid");continue}
-    if(Math.abs(n/Number(x.net1)-1)>.24)console.log("action",day,code,v,prev,n,x.net1,v/prev,Number(x.net1)/n);
-    const next=panels[days[i+1]]?.get(code);
-    if(!missing.includes(code)&&next&&Number(next.net1)!==n)issues.push(code+"nav");
-    const j=code.startsWith("1")?1:0;
-    sums[j]+=BigInt(v-prev)*BigInt(Math.round(n*10000));counts[j]++;
-    fields.push([code,prev,v,n]);
-   }
-   if(day==="2026-08-11"){
-     const full=new Map(fields.map(([c,p,v,n])=>[c,[p,v,n]]));
-     const mismatches=small.etfs.filter(x=>JSON.stringify(full.get(x.code))!==JSON.stringify([x.previousShares,x.shares,x.referencePrice]));
-     console.log("AUG historical comparison",small.etfs.length,mismatches.length,mismatches.map(x=>x.code).join(",").slice(0,120));
-   }
-   console.log("AUG total",day,counts.join(","),sums.join(","),issues.length,issues.slice(0,20).join(","),createHash("sha256").update(JSON.stringify(fields.sort())).digest("hex"));
-  }
-  last=cur;
- }
-}
+const series=[...flows].filter(([d])=>d>=START&&d<=end).sort(([a],[b])=>a.localeCompare(b));
+if(series[0]?.[0]!==START||series.at(-1)?.[0]!==end)throw Error("Invalid ETF chart dates");
 
 // Match Shanghai Composite sessions by exchange date, never by array position.
 const dates = new Set(series.map(r=>r[0]));
 const quotes = new Map();
+const periods=[];
+const allDays=[...dates];
+for(let i=0;i<allDays.length;i+=400){
+  periods.push([allDays[i],allDays[Math.min(i+399,allDays.length-1)]]);
+}
 const feeds = [
-  ["https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,,,180,qfq",j=>{
+  ...periods.map(([first,last])=>["https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,"+first+","+last+",500,qfq",j=>{
     const a=j.data.sh000001;
     return (a.day||a.qfqday).map(([d,o,c,h,l])=>[d,o,h,l,c]);
-  }],
-  ["https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh000001&scale=240&ma=no&datalen=180",j=>j.map(b=>[b.day,b.open,b.high,b.low,b.close])],
+  }]),
+  ["https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh000001&scale=240&ma=no&datalen="+Math.max(180,dates.size+40),j=>j.map(b=>[b.day,b.open,b.high,b.low,b.close])],
   ["https://kchart.onrender.com/api/chart/bars?ts_code=000001.SH&timeframe=1d",j=>j.bars.map(b=>[b.date||b.trade_date||b.time,b.open,b.high,b.low,b.close])],
-  ["https://query1.finance.yahoo.com/v8/finance/chart/000001.SS?interval=1d&range=1y",j=>{
+  ["https://query1.finance.yahoo.com/v8/finance/chart/000001.SS?interval=1d&range=10y",j=>{
     const a=j.chart.result[0],q=a.indicators.quote[0];
     return a.timestamp.map((s,i)=>[new Date((s+28800)*1000).toISOString().slice(0,10),q.open[i],q.high[i],q.low[i],q.close[i]]);
   }]
@@ -264,7 +172,7 @@ for(const [url,parse] of feeds){
 for(const row of series) row[3]=quotes.get(row[0])||null;
 await writeFile(new URL("data/flows.json",out), JSON.stringify(series));
 console.log("Daily ETF flow rows:",series.length);
-const recent=series.slice(-90);
+const recent=series;
 console.log("ETF chart",recent[0]?.[0],recent.at(-1)?.[0],recent.filter(r=>Number.isFinite(r[1])).length,"flows",recent.filter(r=>r[3]).length,"candles",recent.filter(r=>r[1]>0).length,"positive",recent.reduce((s,r)=>s+Math.round(r[1]*1e8),0)/1e8);
 
 async function drawFlows(data){
@@ -273,7 +181,7 @@ async function drawFlows(data){
   try {
     const res=await fetch("data/flows.json?v="+encodeURIComponent(data.generatedAt),{cache:"no-store"});
     if(!res.ok) throw Error();
-    const rows=(await res.json()).filter(r=>r[0]<=data.tradeDate).slice(-90);
+    const rows=(await res.json()).filter(r=>r[0]<=data.tradeDate);
     if(!rows.length || rows.at(-1)[0]!==data.tradeDate || rows.at(-1)[1]!==data.market.flow1d) throw Error();
     const n=rows.length, pos=rows.filter(r=>r[1]>0).length, neg=rows.filter(r=>r[1]<0).length;
     const valid=rows.filter(r=>Number.isFinite(r[1]));
@@ -286,7 +194,8 @@ async function drawFlows(data){
     const top=Math.max(1,Math.ceil(Math.max(...rows.map(r=>r[1]))/step));
     const low=Math.max(1,Math.ceil(Math.max(...rows.map(r=>-r[1]))/step));
     const scale=100/((top+low)*step);
-    const label=i=>rows[i][0].slice(5).replace("-","/");
+    const tickCount=rows[0][0].slice(0,4)===rows.at(-1)[0].slice(0,4)?5:3;
+    const label=i=>rows[i][0].slice(rows[0][0].slice(0,4)===rows.at(-1)[0].slice(0,4)?5:2).replaceAll("-","/");
     const candles=rows.map(r=>r[3]).filter(Boolean);
     const high=Math.max(...candles.map(q=>q[1])), bottom=Math.min(...candles.map(q=>q[2]));
     const tick=Math.max(1,Math.ceil((high-bottom)*1.12/4));
@@ -300,7 +209,7 @@ async function drawFlows(data){
     const axis=candles.length?Array.from({length:5},(_,i)=>`<aside style="top:${25*i}%">${floor+(4-i)*tick}</aside>`).join(""):"";
 
     target.innerHTML=`
-      <div class="flow-line"><div>近${n}个交易日${valid.length<n?" · "+valid.length+"日有效 · ":""}合计${dir(total)} <strong style="white-space:nowrap;color:${color(total)}">${fmt(total)}</strong></div>
+      <div class="flow-line"><div><span style="white-space:nowrap">${rows[0][0].replaceAll("-","/")} 起 · ${n}个交易日</span> ${valid.length<n?" · "+valid.length+"日有效 · ":""}合计${dir(total)} <strong style="white-space:nowrap;color:${color(total)}">${fmt(total)}</strong></div>
       <div><b style="color:var(--red)">■ 净流入 ${pos} 天</b>　<b style="color:var(--green)">■ 净流出 ${neg} 天</b></div></div>
       <div class="flow-line flow-sub"><span>按净值折算（亿元）</span><span class="sh-index"></span><output></output></div>
       <div class="flow-plot" role="slider" tabindex="0" aria-label="每日净申赎，使用左右键选择日期" aria-valuemin="1" aria-valuemax="${n}">
@@ -308,7 +217,7 @@ async function drawFlows(data){
       ${axis}
       ${rows.map(([d,v,e,q])=>`<i class="${v===null?"gap":""}">${v===null?"":`<em style="background:${color(v)};bottom:${(low*step+Math.min(0,v))*scale}%;height:${Math.abs(v)*scale}%"></em>`}${candle(q)}</i>`).join("")}
       </div>
-      <div class="flow-dates">${Array.from({length:Math.min(n,5)},(_,i)=>`<span>${label(Math.round((n-1)*i/Math.max(1,Math.min(n,5)-1)))}</span>`).join("")}</div>
+      <div class="flow-dates">${Array.from({length:Math.min(n,tickCount)},(_,i)=>`<span>${label(Math.round((n-1)*i/Math.max(1,Math.min(n,tickCount)-1)))}</span>`).join("")}</div>
       `;
     const plot=target.querySelector(".flow-plot"),bars=plot.querySelectorAll("i");
     let index=n-1, locked=false;
@@ -354,7 +263,7 @@ async function drawFlows(data){
   }catch{target.textContent="历史净申赎暂不可用，请刷新重试。"}
 }
 
-page=page.replace('<section class="market-strip">', '<section id="flow60" class="panel"><div class="section-head"><div><h2>A股股票ETF净申赎折算额 · 上证指数</h2></div></div><div class="flow-body">正在读取近90个交易日数据…</div></section><section class="market-strip">')
+page=page.replace('<section class="market-strip">', '<section id="flow60" class="panel"><div class="section-head"><div><h2>A股股票ETF净申赎折算额 · 上证指数</h2></div></div><div class="flow-body">正在读取自2026年8月3日起的数据…</div></section><section class="market-strip">')
   .replace("    bind(data);","    bind(data); flowReady=drawFlows(data);")
   .replace("  function render(data){",()=>"let flowReady;\n"+drawFlows.toString()+"\n  function render(data){");
 page=page.replace('stage=createExportSnapshot($("#report"),mode);',`
