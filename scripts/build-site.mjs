@@ -54,21 +54,42 @@ while (series.length < 91 && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     date = next;
   } catch (err) {
     if (err.code!=="ENOENT") throw err;
-    // The 11 Dec archive is absent. Reconstruct only this checked gap, using
-    // the full A-share universe (including funds outside the grouping tables).
     if (date!=="2026-12-14" || next!=="2026-12-11") break;
-    const before = await readSnapshot("history/2026-12-10");
-    if (before.status!=="verified" || before.sourceMode!=="REAL") break;
-    const stocks = d=>d.universe.filter(x=>x.assetScope==="aShareStockEtf");
-    const old = new Map(stocks(before).map(x=>[x.code,x.shares]));
-    const pairs = stocks(snap).filter(x=>Number.isFinite(old.get(x.code)) &&
-      Number.isFinite(x.previousComparableShares) && x.previousNav>0);
-    if (pairs.length!==1363) break;
-    const estimate = pairs.reduce((s,x)=>s+(x.previousComparableShares-old.get(x.code))*x.previousNav,0)/1e8;
-    series.unshift([next,Number(estimate.toFixed(2)),true]);
+    const before=await readSnapshot("history/2026-12-10");
+    series.unshift([next,null]);
     snap=before;
     date=before.tradeDate;
   }
+}
+
+
+// Check the target session against the exchange and NAV providers.
+if(series.some(r=>r[0]==="2026-12-11" && r[1]===null)){
+ const day="2026-12-11";
+ const after=await readSnapshot("history/2026-12-14");
+ const rows=after.universe.filter(x=>x.assetScope==="aShareStockEtf"&&Number.isFinite(x.previousComparableShares));
+ const get=async(url,ref)=>{
+  const r=await fetch(url,{headers:{Referer:ref,"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"},signal:AbortSignal.timeout(15000)});
+  if(!r.ok)throw Error("HTTP "+r.status);
+  return r;
+ };
+ await Promise.all([
+  async()=>{
+   const a=await (await get("https://query.sse.com.cn/commonQuery.do?isPagination=true&pageHelp.pageSize=10000&pageHelp.pageNo=1&pageHelp.beginPage=1&pageHelp.cacheSize=1&pageHelp.endPage=1&sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L&STAT_DATE="+day,"https://www.sse.com.cn/")).json();
+   const m=new Map(a.result.filter(x=>x.STAT_DATE===day).map(x=>[x.SEC_CODE,Math.round(Number(x.TOT_VOL)*10000)]));
+   console.log("AUDIT SSE",m.size,rows.filter(x=>x.exchange==="SSE"&&m.get(x.code)!==x.previousComparableShares).length);
+  },
+  async()=>{
+   const a=await (await get("https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&CATALOGID=scsj_fund_jjgm&TABKEY=tab1&txtStart="+day+"&txtEnd="+day+"&jjlb=ETF&pageSize=5000","https://www.szse.cn/market/fund/volume/etf/index.html")).json();
+   console.log("AUDIT SZ",a[0].data.length,JSON.stringify(a[0].data[0]).slice(0,175),a[0].metadata.pagecount);
+  },
+  async()=>{
+   const a=await (await get("https://fund.10jqka.com.cn/data/Net/info/ETF_rate_desc_"+day+"_0_1_9999_0_0_0_jsonp_g.html","https://fund.10jqka.com.cn/")).text();
+   const d=JSON.parse(a.slice(a.indexOf("{"),a.lastIndexOf("}")+1));
+   const m=new Map(Object.values(d.data.data).map(x=>[x.code,Number(x.net)]));
+   console.log("AUDIT NAV",m.size,rows.filter(x=>m.get(x.code)!==x.previousNav).length);
+  }
+ ].map((fn,i)=>fn().catch(e=>console.warn("AUDIT error",i,e.message.slice(0,80)))));
 }
 
 // Match Shanghai Composite sessions by exchange date, never by array position.
@@ -137,9 +158,9 @@ async function drawFlows(data){
     const axis=candles.length?Array.from({length:5},(_,i)=>`<aside style="top:${25*i}%">${floor+(4-i)*tick}</aside>`).join(""):"";
 
     target.innerHTML=`
-      <div class="flow-line"><div>近${n}个交易日${valid.length<n?" · "+valid.length+"日有效 · ":""}合计${dir(total)} <strong style="white-space:nowrap;color:${color(total)}">${fmt(total)}</strong></div>
+      <div class="flow-line"><div>近${n}个交易日${valid.length<n?" · 有效"+valid.length+"日 · ":""}合计${dir(total)} <strong style="white-space:nowrap;color:${color(total)}">${fmt(total)}</strong></div>
       <div><b style="color:var(--red)">■ 净流入 ${pos} 天</b>　<b style="color:var(--green)">■ 净流出 ${neg} 天</b></div></div>
-      <div class="flow-line flow-sub"><span>净申赎（亿元）</span><span class="sh-index"></span><output></output></div>
+      <div class="flow-line flow-sub"><span>按净值折算（亿元）</span><span class="sh-index"></span><output></output></div>
       <div class="flow-plot" role="slider" tabindex="0" aria-label="每日净申赎，使用左右键选择日期" aria-valuemin="1" aria-valuemax="${n}">
       ${Array.from({length:top+low+1},(_,i)=>(top-i)*step).map((v,i)=>`<div style="top:${i*100/(top+low)}%;border-color:${v?"var(--line)":"#8794a1"}"><span>${v}</span></div>`).join("")}
       ${axis}
@@ -154,7 +175,7 @@ async function drawFlows(data){
       index=Math.max(0,Math.min(n-1,i));
       bars[index].classList.add("selected");
       const [,v,e]=rows[index];
-      const value=v===null?label(index)+" 暂无可比数据":label(index)+(e?"（估算）":" ")+dir(v)+" "+fmt(v);
+      const value=v===null?label(index)+" 暂无可比数据":label(index)+" "+dir(v)+" "+fmt(v);
       const out=target.querySelector("output");
       out.textContent=(locked?"已锁定 · ":"")+value;
       out.style.color=color(v);
