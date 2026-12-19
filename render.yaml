@@ -3,7 +3,8 @@ services:
     name: a-share-options-radar
     runtime: python
     region: singapore
-    plan: free
+    plan: starter
+    repo: https://github.com/1581599248-bit/etf-flow-radar
     branch: a-share-options-radar
     buildCommand: npm ci --no-audit && npm run build && pip install -r requirements.txt
     startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
