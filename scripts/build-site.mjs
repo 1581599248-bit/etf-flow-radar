@@ -70,6 +70,37 @@ while (series.length < 91 && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     date=before.tradeDate;
   }
 }
+
+// Match Shanghai Composite sessions by exchange date, never by array position.
+const dates = new Set(series.map(r=>r[0]));
+const quotes = new Map();
+const feeds = [
+  ["https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,,,180,qfq",j=>{
+    const a=j.data.sh000001;
+    return (a.day||a.qfqday).map(([d,o,c,h,l])=>[d,o,h,l,c]);
+  }],
+  ["https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh000001&scale=240&ma=no&datalen=180",j=>j.map(b=>[b.day,b.open,b.high,b.low,b.close])],
+  ["https://kchart.onrender.com/api/chart/bars?ts_code=000001.SH&timeframe=1d",j=>j.bars.map(b=>[b.date||b.trade_date||b.time,b.open,b.high,b.low,b.close])],
+  ["https://query1.finance.yahoo.com/v8/finance/chart/000001.SS?interval=1d&range=1y",j=>{
+    const a=j.chart.result[0],q=a.indicators.quote[0];
+    return a.timestamp.map((s,i)=>[new Date((s+28800)*1000).toISOString().slice(0,10),q.open[i],q.high[i],q.low[i],q.close[i]]);
+  }]
+];
+for(const [url,parse] of feeds){
+  try{
+    const res=await fetch(url,{signal:AbortSignal.timeout(8500),headers:{"User-Agent":"Mozilla/5.0"}});
+    if(!res.ok) throw Error(String(res.status));
+    for(const [day,...raw] of parse(await res.json())){
+      const d=String(day).slice(0,10).replace(/^(\d{4})(\d\d)(\d\d)$/,"$1-$2-$3");
+      if(!dates.has(d)||quotes.has(d))continue;
+      const values=raw.map(Number),[o,h,l,c]=values;
+      if(values.every(Number.isFinite)&&l>0&&l<=Math.min(o,c)&&h>=Math.max(o,c)) quotes.set(d,values);
+    }
+    console.log("SHCOMP",new URL(url).hostname,quotes.size,"of",dates.size);
+    if(quotes.size===dates.size) break;
+  }catch(err){console.warn("SHCOMP",new URL(url).hostname,err.message)}
+}
+for(const row of series) row[3]=quotes.get(row[0])||null;
 await writeFile(new URL("data/flows.json",out), JSON.stringify(series));
 console.log("Daily ETF flow rows:",series.length);
 
@@ -93,17 +124,29 @@ async function drawFlows(data){
     const low=Math.max(1,Math.ceil(Math.max(...rows.map(r=>-r[1]))/step));
     const scale=100/((top+low)*step);
     const label=i=>rows[i][0].slice(5).replace("-","/");
-    const est=rows.findIndex(r=>r[2]);
+    const candles=rows.map(r=>r[3]).filter(Boolean);
+    const high=Math.max(...candles.map(q=>q[1])), bottom=Math.min(...candles.map(q=>q[2]));
+    const tick=Math.max(1,Math.ceil((high-bottom)*1.12/4));
+    const floor=Math.floor((high+bottom)/2)-2*tick;
+    const y=p=>100-(p-floor)*25/tick;
+    function candle(q){
+      if(!q) return "";
+      const [o,h,l,c]=q;
+      return `<b class="wick" style="top:${y(h)}%;height:${y(l)-y(h)}%"></b><b class="body-k ${c>=o?"hollow":""}" style="top:${y(Math.max(o,c))}%;height:${Math.abs(y(o)-y(c))}%"></b>`;
+    }
+    const axis=candles.length?Array.from({length:5},(_,i)=>`<aside style="top:${25*i}%">${floor+(4-i)*tick}</aside>`).join(""):"";
+
     target.innerHTML=`
       <div class="flow-line"><div>近${n}个交易日${valid.length<n?" · "+valid.length+"日有效 · ":""}合计${dir(total)} <strong style="white-space:nowrap;color:${color(total)}">${fmt(total)}</strong></div>
       <div><b style="color:var(--red)">■ 净流入 ${pos} 天</b>　<b style="color:var(--green)">■ 净流出 ${neg} 天</b></div></div>
-      <div class="flow-line flow-sub"><span>${rows[0][0]} 至 ${data.tradeDate}</span><output></output></div>
+      <div class="flow-line flow-sub"><span>净申赎（亿元）</span><span class="sh-index"></span><output></output></div>
       <div class="flow-plot" role="slider" tabindex="0" aria-label="每日净申赎，使用左右键选择日期" aria-valuemin="1" aria-valuemax="${n}">
       ${Array.from({length:top+low+1},(_,i)=>(top-i)*step).map((v,i)=>`<div style="top:${i*100/(top+low)}%;border-color:${v?"var(--line)":"#8794a1"}"><span>${v}</span></div>`).join("")}
-      ${rows.map(([d,v,e],i)=>v===null?`<i class="gap"></i>`:`<i><em style="background:${color(v)};bottom:${(low*step+Math.min(0,v))*scale}%;height:${Math.abs(v)*scale}%"></em>${e?"<small>*</small>":""}</i>`).join("")}
+      ${axis}
+      ${rows.map(([d,v,e,q])=>`<i class="${v===null?"gap":""}">${v===null?"":`<em style="background:${color(v)};bottom:${(low*step+Math.min(0,v))*scale}%;height:${Math.abs(v)*scale}%"></em>`}${candle(q)}</i>`).join("")}
       </div>
       <div class="flow-dates">${Array.from({length:Math.min(n,5)},(_,i)=>`<span>${label(Math.round((n-1)*i/Math.max(1,Math.min(n,5)-1)))}</span>`).join("")}</div>
-      <div class="flow-note">单位为亿元，按每日一级市场净申赎估算值求和。${valid.length<n?"灰纹为缺失日，未计入合计。":""}点选日期锁定，再点同日或金额取消。${est<0?"":" * "+label(est)+" 按相邻快照中 1,363 只可比 ETF 的份额变化与当日净值回算，已计入合计。"}${n<90?"连续数据不足 90 个交易日。":""}</div>`;
+      `;
     const plot=target.querySelector(".flow-plot"),bars=plot.querySelectorAll("i");
     let index=n-1, locked=false;
     function select(i){
@@ -111,12 +154,15 @@ async function drawFlows(data){
       index=Math.max(0,Math.min(n-1,i));
       bars[index].classList.add("selected");
       const [,v,e]=rows[index];
-      const value=v===null?label(index)+" 暂无可比数据":label(index)+(e?"* ":" ")+dir(v)+" "+fmt(v);
+      const value=v===null?label(index)+" 暂无可比数据":label(index)+(e?"（估算）":" ")+dir(v)+" "+fmt(v);
       const out=target.querySelector("output");
       out.textContent=(locked?"已锁定 · ":"")+value;
       out.style.color=color(v);
+      const q=rows[index][3], info=target.querySelector(".sh-index");
+      info.textContent=q?"上证指数 "+q[3].toFixed(2)+" 点":"上证指数 暂缺";
+      info.title=q?["开","高","低","收"].map((k,i)=>k+q[i].toFixed(2)).join("  "):"";
       plot.setAttribute("aria-valuenow",index+1);
-      plot.setAttribute("aria-valuetext",value);
+      plot.setAttribute("aria-valuetext",value+" "+info.textContent);
     }
     const at=e=>{
       const r=plot.getBoundingClientRect();
@@ -145,7 +191,7 @@ async function drawFlows(data){
   }catch{target.textContent="历史净申赎暂不可用，请刷新重试。"}
 }
 
-page=page.replace('<section class="market-strip">', '<section id="flow60" class="panel"><div class="section-head"><div><span>DAILY NET FLOWS</span><h2>A股股票ETF净流入与净流出</h2></div></div><div class="flow-body">正在读取近90个交易日数据…</div></section><section class="market-strip">')
+page=page.replace('<section class="market-strip">', '<section id="flow60" class="panel"><div class="section-head"><div><h2>A股股票ETF净流入与净流出 · 上证指数</h2></div></div><div class="flow-body">正在读取近90个交易日数据…</div></section><section class="market-strip">')
   .replace("    bind(data);","    bind(data); drawFlows(data);")
   .replace("  function render(data){",()=>drawFlows.toString()+"\n  function render(data){");
 const flowCss=`
@@ -157,7 +203,7 @@ const flowCss=`
 .flow-line strong{font-size:24px;margin-left:5px}
 .flow-sub,.flow-dates,.flow-note{color:var(--muted);font-size:12px;margin-top:10px}
 .flow-sub output{font-size:15px;font-weight:700}
-.flow-plot{display:flex;position:relative;height:168px;margin:20px 6px 0 42px;touch-action:pan-y;cursor:crosshair;user-select:none}
+.flow-plot{display:flex;position:relative;height:168px;margin:20px 36px 0 42px;touch-action:pan-y;cursor:crosshair;user-select:none}
 .flow-plot>div{position:absolute;width:100%;border-top:1px solid}
 .flow-plot span{position:absolute;right:calc(100% + 7px);transform:translateY(-50%);font-size:11px;color:var(--muted)}
 .flow-plot i{position:relative;flex:1}
@@ -165,8 +211,16 @@ const flowCss=`
 .flow-plot small{position:absolute;top:0;left:50%;transform:translateX(-50%);font:bold 16px Arial}
 .flow-plot .gap{background:repeating-linear-gradient(135deg,#eef1f4 0 3px,#d7dde3 3px 4px)}
 .flow-plot .selected{background:#2d607e18;outline:1px solid #2d607e66}
-.flow-dates{margin-left:42px;margin-right:6px}
-.flow-note{line-height:1.6}
+.flow-dates{margin-left:42px;margin-right:36px}
+.flow-plot aside{position:absolute;left:calc(100% + 6px);transform:translateY(-50%);color:#636971;font:11px Arial}
+.flow-plot .wick,.flow-plot .body-k{position:absolute;display:block;pointer-events:none;min-height:1px;background:#60656b;z-index:2}
+.flow-plot .wick{left:calc(50% - .5px);width:1px}
+.flow-plot .body-k{left:15%;width:70%;box-shadow:0 0 0 .45px white}
+.flow-plot .hollow{background:white;border:1px solid #60656b}
+.flow-plot em{opacity:.74}
+.sh-index{font-weight:700;color:#60656b}
+.sh-index:before{content:"";display:inline-block;width:6px;height:10px;background:#60656b;margin-right:5px}
+@media(max-width:600px){#flow60 .flow-sub>span:first-child{display:none}#flow60 .flow-sub{min-height:32px}#flow60 .flow-plot .body-k{left:6%;width:88%}#flow60 .flow-plot .hollow{border-width:.6px}}
 @media(max-width:600px){.flow-line{font-size:13px}.flow-line strong{font-size:21px}.flow-sub{font-size:11px}.flow-sub output{font-size:13px}.flow-plot{height:144px;margin-left:33px}.flow-dates{margin-left:33px;font-size:11px}}
 `;
 
