@@ -147,7 +147,7 @@ if(series.some(r=>r[0]==="2026-08-11")){
  const days=["2026-07-31","2026-08-03","2026-08-04","2026-08-05","2026-08-06"];
  const retry=async(fn,k)=>{for(let i=0;i<3;i++)try{return await fn(i)}catch(e){console.log("AUG retry",k,e.cause?.code||e.message.slice(0,60))}};
  const sz=async()=>{
-  for(const host of ["www.szse.cn","szse.cn","www.szse.cn"]){
+  for(const host of ["www.szse.cn","szse.cn","www.szse.cn","szse.cn","www.szse.cn","szse.cn"]){
   try{
    const res=await get("https://"+host+"/api/report/ShowReport?SHOWTYPE=xlsx&CATALOGID=scsj_fund_jjgm&TABKEY=tab1&txtStart=2026-07-31&txtEnd=2026-08-06&jjlb=ETF&random="+Math.random(),"https://www.szse.cn/market/fund/volume/etf/index.html");
    const buf=Buffer.from(await res.arrayBuffer());
@@ -158,7 +158,7 @@ if(series.some(r=>r[0]==="2026-08-11")){
      return c[1].includes('t="s"')?strings[+v]:v;
    }));
 
-   if(records.length>3300)return records.slice(1);
+   console.log("SHENZHEN",records.length);if(records.length>3300)return records.slice(1);
   }catch(e){console.log("AUG SZ",e.cause?.code||e.message)}
  }return [];
  };
