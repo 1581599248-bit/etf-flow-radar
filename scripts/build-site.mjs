@@ -117,45 +117,16 @@ const flows=new Map();
 for(const r of august) flows.set(r.date,Number(BigInt(r.sse)+BigInt(r.szse))/1e12);
 // Enumerate archives independently so a missing publication cannot erase earlier days.
 const historyNames=await readdir(new URL("../site/data/history/",import.meta.url));
-const checks={dates:0,issues:[],mismatch:[],trading:[],missing:[],high:[],scope:new Map(),group:[],diff:[],prev:null};
-async function examine(s){
- const a=checks,d=s.tradeDate;a.dates++;
- if(s.schemaVersion<6)return;
- const E=s.etfs, scope=s.universe.filter(x=>x.assetScope==="aShareStockEtf");
- for(const x of scope){
- if(!a.scope.has(x.code))a.scope.set(x.code,[x.name,0,0]);
- let b=a.scope.get(x.code);b[1]++;b[2]+=(x.primaryFlow1d||0);
- }
- const eligible=scope.filter(x=>x.nav>0&&Number.isFinite(x.previousComparableShares));
- const amount=eligible.reduce((sum,x)=>sum+(x.shares-x.previousComparableShares)*x.nav,0)/1e8;
- const missing=scope.filter(x=>x.nav==null&&Number.isFinite(x.previousComparableShares)&&x.shares!==x.previousComparableShares);
- if(missing.length)a.missing.push([d,missing.map(x=>x.code)]);
- if(Math.abs(amount-s.market.flow1d)>.0051||eligible.length!==s.market.etfCount||new Set(E.map(x=>x.code)).size!==eligible.length)a.issues.push([d,amount,s.market.flow1d,eligible.length,E.length]);
- for(const x of E){
-  for(const t of [1,5,20]){
-   const p=x[t===1?"previousComparableShares":"shares"+t+"dAgoComparable"];
-   if(p!=null&&Math.abs((x.shares-p)*x.nav/1e8-x["flow"+t+"d"])>.0051)a.mismatch.push([d,x.code,t]);
-  }
-  if(Math.abs(x.flow1d)>200)a.high.push([d,x.code,x.flow1d]);
-  if(a.prev?.tradeDate===s.previousTradeDate){
-   const y=a.prev.map.get(x.code);
-   if(y&&Math.abs(y.shares-x.previousComparableShares)>.1)a.diff.push([d,x.code,y.shares,x.previousComparableShares]);
-  }
- }
- a.prev={tradeDate:d,map:new Map(s.universe.map(x=>[x.code,x]))};
- let t=s.flowMetrics.secondaryMarketTradeFlow?.scopeTotals?.aShareStockEtf;
- if(t){
-  const xs=E.filter(x=>Number.isFinite(x.secondaryTradeNetFlow1d));
-  if(xs.length!==t.etfCount||Math.abs(xs.reduce((s,x)=>s+x.secondaryTradeNetFlow1d,0)-t.netFlow1d)>.02)a.trading.push([d,xs.length,t.etfCount,t.netFlow1d]);
- }
- if(s.groups.reduce((s,g)=>s+g.etfCount,0)!==E.length)a.group.push(d);
-}
-
+const needs=new Set(), extra=new Set();
+const anchor=new Set(latest.universe.filter(x=>x.assetScope==="aShareStockEtf").map(x=>x.code));
 const sessions=historyNames.filter(x=>/^\d{4}-\d{2}-\d{2}\.json$/.test(x)).map(x=>x.slice(0,10))
   .filter(d=>d>="2026-08-12"&&d<end).sort();
 for(const day of [...sessions,end]){
   const snap=day===end?latest:await readSnapshot("history/"+day);
-  await examine(snap);
+  if(snap.schemaVersion>=6) for(const x of snap.universe){
+ if(x.assetScope==="aShareStockEtf"&&!anchor.has(x.code))extra.add(x.code+x.name);
+ if((anchor.has(x.code)||["512970","530080","563280"].includes(x.code))&&x.shares!==x.previousComparableShares&&Number.isFinite(x.previousComparableShares)&&!x.nav)needs.add(x.code);
+ }
   const legacy=snap.schemaVersion===5 && snap.market?.name==="A股股票ETF统计范围";
   const valid=snap.tradeDate===day && snap.status==="verified" && snap.sourceMode==="REAL" &&
     (legacy||snap.market?.name==="A股股票ETF") && Number.isFinite(snap.market.flow1d);
@@ -167,10 +138,125 @@ for(const day of [...sessions,end]){
     flows.set(prev,value);
   }
 }
-for(const [k,v] of Object.entries(checks))if(Array.isArray(v))console.log("HIST",k,v.length,JSON.stringify(v.slice(0,18)));
-console.log("SCOPE",JSON.stringify([...checks.scope].filter(([c,[n]])=>/港|中概|恒生(?!A)|AH|海外|纳指|H股/.test(n)||/^51[37]|^52/.test(c)).map(([c,[n,k,f]])=>[c,n,k,f.toFixed(2)])));
 const series=[...flows].filter(([d])=>d>=START&&d<=end).sort(([a],[b])=>a.localeCompare(b));
 if(series[0]?.[0]!==START||series.at(-1)?.[0]!==end)throw Error("Invalid ETF chart dates");
+
+console.log("NEEDS",Array.from(needs).join(","),Array.from(extra).join(","));
+if(series.some(r=>r[0]==="2026-08-11")){
+ const get=async(url,ref)=>{
+  const r=await fetch(url,{headers:{Referer:ref,"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"},signal:AbortSignal.timeout(24000)});
+  if(!r.ok)throw Error("HTTP "+r.status);
+  return r;
+ };
+ const {inflateRawSync}=await import("node:zlib");
+ const extract=(buf,path)=>{
+   const end=buf.lastIndexOf(Buffer.from("504b0506","hex"));
+   if(end<0)throw Error("invalid workbook");
+   let p=buf.readUInt32LE(end+16);
+   while(buf.readUInt32LE(p)===0x02014b50){
+     const len=buf.readUInt16LE(p+28);
+     if(buf.toString("utf8",p+46,p+46+len)===path){
+       const h=buf.readUInt32LE(p+42);
+       const start=h+30+buf.readUInt16LE(h+26)+buf.readUInt16LE(h+28);
+       const data=buf.subarray(start,start+buf.readUInt32LE(p+20));
+       return (buf.readUInt16LE(p+10)===8?inflateRawSync(data,{maxOutputLength:8000000}):data).toString();
+     }
+     p+=46+len+buf.readUInt16LE(p+30)+buf.readUInt16LE(p+32);
+   }
+   return "";
+ };
+
+ const days=["2026-07-31",...["03","04","05","06","07","10","11","12","13","14"].map(x=>"2026-08-"+x)];
+ const retry=async(fn,k)=>{for(let i=0;i<3;i++)try{return await fn(i)}catch(e){console.log("AUG retry",k,e.cause?.code||e.message.slice(0,60))}};
+ const sz=async()=>{
+  for(const host of ["www.szse.cn","szse.cn","www.szse.cn","szse.cn","www.szse.cn"]){
+  try{
+   const res=await get("https://"+host+"/api/report/ShowReport?SHOWTYPE=xlsx&CATALOGID=scsj_fund_jjgm&TABKEY=tab1&txtStart=2026-07-31&txtEnd=2026-08-14&jjlb=ETF&random="+Math.random(),"https://www.szse.cn/market/fund/volume/etf/index.html");
+   const buf=Buffer.from(await res.arrayBuffer());
+   const sh=extract(buf,"xl/worksheets/sheet1.xml");
+   const strings=Array.from(extract(buf,"xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g),m=>m[1].replace(/<[^>]*>/g,""));
+   const records=Array.from(sh.matchAll(/<row\b[^>]*>(.*?)<\/row>/gs),m=>Array.from(m[1].matchAll(/<c\b([^>]*)>(.*?)<\/c>/gs),c=>{
+     const v=c[2].replace(/<[^>]*>/g,"");
+     return c[1].includes('t="s"')?strings[+v]:v;
+   }));
+
+   if(records.length>7400)return records.slice(1);
+  }catch(e){console.log("AUG SZ",e.cause?.code||e.message)}
+ }return [];
+ };
+ const sse=async day=>{
+    const a=await (await get("https://query.sse.com.cn/commonQuery.do?isPagination=true&pageHelp.pageSize=10000&pageHelp.pageNo=1&pageHelp.beginPage=1&pageHelp.cacheSize=1&pageHelp.endPage=1&sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L&STAT_DATE="+day,"https://www.sse.com.cn/")).json();
+
+ if(a.result.length<800)throw Error("sse count");
+ return a.result.filter(x=>x.STAT_DATE===day).map(x=>[day,x.SEC_CODE,x.SEC_NAME,Math.round(Number(x.TOT_VOL)*10000)]);
+ };
+ const nav=async day=>{
+    const a=await (await get("https://fund.10jqka.com.cn/data/Net/info/ETF_rate_desc_"+day+"_0_1_9999_0_0_0_jsonp_g.html","https://fund.10jqka.com.cn/")).text();
+   const d=JSON.parse(a.slice(a.indexOf("{"),a.lastIndexOf("}")+1));
+
+ return new Map(Object.values(d.data.data).map(x=>[x.code,x]));
+ };
+ const panels={},ex={};
+ const missing=["512390","512970","530080","563280","159528"];
+ const extra=new Map();
+ const getExtra=async code=>{
+  const t=await (await get("https://fund.eastmoney.com/pingzhongdata/"+code+".js","https://fund.eastmoney.com/")).text();
+  const m=t.match(/Data_netWorthTrend\s*=\s*(\[.*?\])\s*;/s);
+  if(!m)throw Error("missing trend");
+  const hist=JSON.parse(m[1]);
+  const rec=new Map(hist.map(b=>[new Date(b.x+28800000).toISOString().slice(0,10),b.y]));
+  extra.set(code,rec);
+  console.log("EXTRA",code,days.map(d=>rec.get(d)).join(","));
+ };
+ await Promise.all(missing.map(c=>retry(()=>getExtra(c),c)));
+ const szPromise=sz();
+ await retry(async()=>{
+ const t=await (await get("https://fund.eastmoney.com/js/fundcode_search.js","https://fund.eastmoney.com/")).text();
+ const names=new Map(JSON.parse(t.slice(t.indexOf("["),t.lastIndexOf("]")+1)).map(x=>[x[0],x[2]]));
+ console.log("SCOPE2",names.size,JSON.stringify(latest.etfs.filter(e=>/港|恒生(?!A)|沪深港|纳斯达克|AH|海外|QDII|中概|美国|日本|东南亚|亚洲|全球/.test(names.get(e.code))).map(e=>[e.code,names.get(e.code)])));
+ },"funds");
+ for(let i=0;i<days.length;i+=2)await Promise.all(days.slice(i,i+2).map(async day=>{
+  [ex[day],panels[day]]=await Promise.all([retry(()=>sse(day),day+" SSE"),day===days[0]?null:retry(()=>nav(day),day+" NAV")]);
+ }));
+ const szRows=await szPromise;
+ const small=await readSnapshot("history/2026-08-11");
+ const old=await readSnapshot("history/2026-08-14");
+ const ref=new Map(old.universe.map(x=>[x.code,x.assetScope]));
+ let last;
+ for(const [i,day] of days.entries()){
+  const szDay=szRows.filter(x=>x[0]===day);
+  const cur=new Map([...(ex[day]||[]),...szDay].map(([d,c,name,v])=>[c,[name,Number(String(v).replaceAll(",",""))]]));
+  console.log("AUG inputs",day,ex[day]?.length,szDay.length,cur.size,panels[day]?.size);
+  if(i&&last&&panels[day]){
+   const sums=[0n,0n],counts=[0,0],issues=[],fields=[];
+   for(const [code,[name,v]] of cur){
+    let x=panels[day].get(code); if(missing.includes(code))x={net:extra.get(code)?.get(day),net1:extra.get(code)?.get(days[i-1]),typename:"股票型",name};
+    const text=name+" "+x?.name;
+    const ash=!["513160","513620","520610"].includes(code)&&x?.typename==="股票型"&&(/恒生A股|标普(?:中国)?A股/i.test(text)||!/港股|恒生|中概|纳指|标普|道琼斯|日经|德国|法国|印度|越南|沙特|海外|美国|日本|韩国|东南亚|亚太|QDII|纳斯达克|香港|沪港深|HGS|新兴亚洲|巴西|AH300|AH500|AH科技|物联网AH|H股|^HK|HKC|科技HK|HS科技|^225ETF|恒指|恒科|港科|港信息/i.test(text));
+    
+    if(!ash||/^517/.test(code)||["159315","159321","159322","159562"].includes(code))continue;
+    if(!last.has(code)){issues.push(code+"new");continue}
+    let prev=last.get(code)[1],n=Number(x.net);
+    if((day==="2026-08-07"&&code==="588920")||(day==="2026-08-10"&&code==="589020"))prev*=2;
+    
+    if(!(n>0)||!Number.isSafeInteger(v)||!Number.isSafeInteger(prev)){issues.push(code+"invalid");continue}
+    if(Math.abs(n/Number(x.net1)-1)>.24)console.log("action",day,code,v,prev,n,x.net1,v/prev,Number(x.net1)/n);
+    const next=panels[days[i+1]]?.get(code);
+    if(!missing.includes(code)&&next&&Number(next.net1)!==n)issues.push(code+"nav");
+    const j=code.startsWith("1")?1:0;
+    sums[j]+=BigInt(v-prev)*BigInt(Math.round(n*10000));counts[j]++;
+    fields.push([code,prev,v,n]);
+   }
+   if(day==="2026-08-11"){
+     const full=new Map(fields.map(([c,p,v,n])=>[c,[p,v,n]]));
+     const mismatches=small.etfs.filter(x=>JSON.stringify(full.get(x.code))!==JSON.stringify([x.previousShares,x.shares,x.referencePrice]));
+     console.log("AUG historical comparison",small.etfs.length,mismatches.length,mismatches.map(x=>x.code).join(",").slice(0,120));
+   }
+   console.log("AUG total",day,counts.join(","),sums.join(","),issues.length,issues.slice(0,20).join(","),createHash("sha256").update(JSON.stringify(fields.sort())).digest("hex"));
+  }
+  last=cur;
+ }
+}
 
 // Match Shanghai Composite sessions by exchange date, never by array position.
 const dates = new Set(series.map(r=>r[0]));
