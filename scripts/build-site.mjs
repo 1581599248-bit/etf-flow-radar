@@ -262,21 +262,122 @@ async function proxy(x,backup=false){
  }catch{}
  return null
 }
-function brief(market,groups,etfs,auxiliary){
+function marketContext(series,i,previousDate){
+ const here=series[i],prev=series[i-1],n=here[1];
+ const linked=prev&&(!previousDate||previousDate===prev[0]);
+ const close=here[3]?.[3],prior=linked&&prev[3]?.[3];
+ const change=close>0&&prior>0?Math.round((close/prior-1)*10000)/100:null;
+ const previous=linked&&Number.isFinite(prev[1])?prev[1]:null;
+ const history=series.slice(Math.max(0,i-20),i).map(x=>x[1]);
+ const extreme=Number.isFinite(n)&&n!==0&&linked&&history.length===20&&history.every(v=>Number.isFinite(v)&&Math.abs(v)<Math.abs(n));
+ return {change,previous,extreme}
+}
+function contextLine(ctx,market,groups,etfs){
+ const {change,previous,extreme}=ctx,n=market.flow1d;
+ const dir=n>0?"净流入":"净流出",flat=v=>Math.abs(v)<Math.max(.005,(market.aum||0)*.0001);
+ const both=list=>list.some(x=>x.flow1d>=.005)&&list.some(x=>x.flow1d<=-.005);
+ const index=Number.isFinite(change)?"上证指数"+(change===0?"收平":(change>0?"上涨":"下跌")+Math.abs(change).toFixed(2)+"%"):"";
+ if(flat(n)){
+  if(both(groups)&&groups.reduce((v,x)=>v+Math.abs(x.flow1d),0)>=Math.max(.1,market.aum*.001))return "总量接近平衡，组间大额流入与流出相互抵消。";
+  if(index&&Math.abs(change)>=2)return index+"，ETF净申赎接近平衡。";
+  if(!both(groups)&&both(etfs))return "部分产品的申赎在组内相互抵消。";
+  return ""
+ }
+ const reversed=Number.isFinite(previous)&&!flat(previous)&&previous*n<0;
+ const turn=reversed?"由昨日"+(n>0?"净流出":"净流入")+"转为"+dir:"录得"+dir;
+ if(index&&Math.abs(change)>=1)return index+(change*n<0?"，ETF逆势":"，ETF同步")+(reversed?"转为":"")+dir+"。";
+ if(extreme)return (reversed?"当日转为"+dir+"，":"")+"净申赎绝对金额超过此前20个交易日的单日水平。";
+ if(reversed)return "ETF"+turn.replace("昨日","上一交易日")+"。";
+ return ""
+}
+function replayCheck(){
+ const fail=m=>{throw Error("Scenario "+m)};
+ let count=0;
+ const levels=[-1000,-10,-.001,0,.001,10,1000],moves=[null,-5,-2,-1,-.1,0,.1,1,2,5];
+ for(const change of moves)for(const n of levels)for(const previous of levels)for(const rate of [null,-9,-3,-1,-.1,0,.1,1,3,9])for(const coverage of [89,90]){
+   const market={flow1d:n,aum:10000,etfCount:100};
+   const list=[{name:"测试",id:"hs300",kind:"broad",flow1d:n,aum:10000}];
+   const view=brief(market,list,list,{count:coverage,net:rate,ratio:rate},{change,previous,extreme:false}).headline;
+   if(view.includes("逆势")!==(Math.abs(change)>=1&&Math.abs(n)>=1&&change*n<0))fail("index");
+   if(view.includes("同步")!==(Math.abs(change)>=1&&Math.abs(n)>=1&&change*n>0))fail("same index");
+   if(view.includes("转为")!==(Math.abs(n)>=1&&Math.abs(previous)>=1&&previous*n<0))fail("turn");
+   if(view.includes("方向一致")!==(Math.abs(n)>=1&&coverage>=90&&Math.abs(rate)>=.2&&n*rate>0))fail("order flow");
+   if(/undefined|NaN|null|，。/.test(view))fail("invalid text");
+   count++;
+ }
+ console.log("Regime matrix",count)
+}
+async function tradesFor(day,codes){
+ const order=await readSnapshot("order_flow/"+day).catch(()=>null);
+ const covered=new Set();let turnover=0,net=0;
+ if(order?.tradeDate===day&&Array.isArray(order.etfs))for(const x of order.etfs){
+  const {code,outerVolume:a,innerVolume:b,rawAmountYuan:v}=x;
+  if(!codes.has(code)||![a,b,v].every(Number.isFinite)||a<0||b<0||a+b<=0||v<=0)continue;
+  if(covered.has(code))return {count:0,missing:[...codes],net:null,ratio:null};
+  covered.add(code);turnover+=v;net+=v*(a-b)/(a+b)
+ }
+ return {count:covered.size,missing:[...codes].filter(c=>!covered.has(c)),net:turnover?net/1e8:null,ratio:turnover?100*net/turnover:null};
+}
+
+async function replayHistory(){
+ const audit={days:series.length,primary:0,quotes:0,detail:0,aggregateOnly:0,completeTrades:0,partialTrades:0,noTrades:0,missing:0};
+ const regimes={};
+ for(const [i,[day,net,,quote]] of series.entries()){
+  if(quote)audit.quotes++;
+  if(!Number.isFinite(net)){audit.missing++;continue}
+  audit.primary++;
+  const snap=day===end?latest:sessions.includes(day)?await readSnapshot("history/"+day):null;
+  const ctx=marketContext(series,i,snap?.previousTradeDate);
+  if(!snap?.universe?.length){audit.aggregateOnly++;continue}
+  const meta=new Map((snap.groups||[]).map(g=>[g.id,g]));
+  const buckets=new Map(),etfs=[];
+  for(const e of snap.universe.filter(domestic)){
+   const nav=e.nav||supplement[day+e.code];
+   if(!(nav>0)||e.previousComparableShares==null)continue;
+   const id=leaf(e)||"other_a_share_stock_etf",g=meta.get(id);
+   const f=units({...e,nav},"previousComparableShares"),aum=e.shares*nav/1e8;
+   etfs.push({name:e.name,code:e.code,flow1d:Number(f)/1e12,aum});
+   if(!buckets.has(id))buckets.set(id,{id,name:g?.name||e.groupName||"其他",kind:g?.kind||e.kind||"other",aum:0,total:0n});
+   const b=buckets.get(id);b.total+=f;b.aum+=aum
+  }
+  const groups=[...buckets.values()].map(b=>({id:b.id,name:b.name,kind:b.kind,aum:b.aum,flow1d:Number(b.total)/1e12}));
+  const market={flow1d:net,aum:groups.reduce((v,g)=>v+g.aum,0),etfCount:etfs.length};
+  if(Math.abs(net-groups.reduce((v,g)=>v+g.flow1d,0))>.000001)throw Error("Replay totals "+day);
+  const aux=await tradesFor(day,new Set(etfs.map(e=>e.code)));
+  const result=brief(market,groups,etfs,aux,ctx);
+  if(/NaN|undefined|null/.test(JSON.stringify(result))||!result.headline.includes(net===0?"净额为零":net>0?"净流入":"净流出"))throw Error("Replay language "+day);
+  audit.detail++;
+  if(aux.net==null)audit.noTrades++;
+  else if(aux.count<market.etfCount*.9)audit.partialTrades++;
+  else {
+    audit.completeTrades++;
+    const k=Math.sign(net)+"/"+Math.sign(aux.net);
+    regimes[k]=(regimes[k]||0)+1
+  }
+ }
+ console.log("ARCHIVE",JSON.stringify(audit),JSON.stringify(regimes))
+}
+function brief(market,groups,etfs,auxiliary,ctx={}){
+ if([...groups,...etfs].some(x=>!Number.isFinite(x.flow1d)))throw Error("Invalid component flow");
  if(!Number.isFinite(market.flow1d)||!market.etfCount||!groups.length||!etfs.length)throw Error("Incomplete primary data");
  const amount=n=>Math.abs(n)<.005?"不足0.01":Math.abs(n).toFixed(2);
  const dir=n=>n>0?"流入":"流出";
  const flow=n=>n===0?"净额为零":"净"+dir(n)+amount(n)+"亿元";
  const leaders=(rows,s,count=2)=>rows.filter(x=>s*x.flow1d>0).sort((a,b)=>s*(b.flow1d-a.flow1d)).slice(0,count);
  const rows=k=>groups.filter(g=>g.kind===k);
- const facts=(list,count=2)=>[1,-1].map(s=>{
+ const facts=(list,count=2)=>!list.length?"本类暂无可比产品。":[1,-1].map(s=>{
+  
   const a=leaders(list,s,count);
+  if(a.length){
+    const ties=list.filter(x=>x.flow1d===a[0].flow1d);
+    if(ties.length>count)return a[0].name+"等"+ties.length+(count===1?"只产品":"组")+"并列"+dir(s)+"首位，各"+amount(a[0].flow1d)+"亿";
+  }
   return a.length?dir(s)+(count===1?"最多":"居前")+"："+a.map(x=>x.name+(s>0?"+":"−")+amount(x.flow1d)+"亿").join("、"):"无净"+dir(s)+(count===1?"产品":"组")
  }).join("；")+"。";
 
  const n=market.flow1d,t=auxiliary.net,rate=auxiliary.ratio;
  const enough=auxiliary.count>=market.etfCount*.9;
- const valid=Number.isFinite(t)&&Number.isFinite(rate)&&auxiliary.count>0&&Math.abs(rate)<=100.000001&&Math.sign(t)===Math.sign(rate);
+ const valid=auxiliary.count<=market.etfCount&&Number.isFinite(t)&&Number.isFinite(rate)&&auxiliary.count>0&&Math.abs(rate)<=100.000001&&Math.sign(t)===Math.sign(rate);
  const trade=!valid?"盘中数据暂缺":(enough?"":"已覆盖产品")+(t===0?"盘中主动买卖净额为零":"盘中主动"+(t>0?"买入":"卖出")+"净额"+(Math.abs(t)<.005?"":"约")+amount(t)+"亿元");
  const headline="A股ETF份额对应资金"+flow(n)+"；"+trade+"。";
  const quiet=(v,aum)=>Math.abs(v)<Math.max(.005,(aum||0)*.0001);
@@ -296,6 +397,7 @@ function brief(market,groups,etfs,auxiliary){
   view+="。";
  }
  const sum=list=>Math.round(list.reduce((v,x)=>v+x.flow1d,0)*1e12)/1e12;
+ view+=contextLine(ctx,market,groups,etfs);
  const ranked=groups.filter(x=>x.kind!=="other");
  const directions=(n<0?[-1,1]:[1,-1]).map(s=>{
   const pool=ranked.filter(x=>x.flow1d*s>0),top=leaders(pool,s).filter(x=>Math.abs(x.flow1d)>=.005);
@@ -315,6 +417,8 @@ function brief(market,groups,etfs,auxiliary){
  else if(ranked.some(x=>x.flow1d))view+="各排名组净额均不足0.01亿元。";
  else if(ranked.length)view+="各排名组净额均为零。";
  else view+="当日仅有其他A股ETF可比。";
+ const other=sum(rows("other"));
+ if(ranked.length&&!flat&&n*other>0&&Math.abs(other)>=Math.abs(n)*.5)view+="单列的其他A股ETF"+flow(other)+"。";
  const dominant=leaders(etfs,Math.sign(n),1)[0];
  if(etfs.length>1&&!flat&&dominant&&Math.abs(dominant.flow1d)>=Math.abs(n)){
   const rest=Math.round((n-dominant.flow1d)*1e12)/1e12;
@@ -377,7 +481,30 @@ function checkCommentary(){
  assert(!sample([10,8,7,6,9,5]).includes("资金主要流向"),"dispersed");
  console.log("Daily commentary cases passed",count,"plus 8 structural checks")
 }
+function verifyStructure(){
+ const ids=["hs300","chinext","csi500","csi1000","sw_auto","sw_banks","dividend","other_a_share_stock_etf"];
+ const kinds=["broad","broad","broad","broad","industry","industry","style","other"];
+ let cases=0;
+ for(let code=0;code<3**ids.length;code++){
+  const rows=ids.map((id,i)=>({id,kind:kinds[i],name:"样本"+i,aum:100,flow1d:(Math.floor(code/3**i)%3-1)*(i+1)}));
+  const n=rows.reduce((s,r)=>s+r.flow1d,0);
+  const out=brief({flow1d:n,aum:800,etfCount:8},rows,rows,{net:null,ratio:null,count:0});
+  const view=out.headline.split("\n—— ")[1];
+  const check=(v,msg)=>{if(!v)throw Error("Structure "+code+" "+msg)};
+  check(view.includes("中小盘内部有所分化")===(rows[2].flow1d*rows[3].flow1d<0),"mixed small");
+  const sector=rows[4].flow1d+rows[5].flow1d;
+  check(view.includes("行业主题资金整体偏强")===(sector>0),"sector +");
+  check(view.includes("行业主题资金整体偏弱")===(sector<0),"sector -");
+  check(!view.includes("方向一致")&&!view.includes("盘中则"),"missing trade");
+  check(!out.facts.slice(0,3).join("").includes("样本7"),"other ranked");
+  check(!/NaN|null|undefined|，。|。。/.test(view),"render");
+  cases++
+ }
+ console.log("Structure matrix",cases)
+}
+verifyStructure();
 checkCommentary();
+replayCheck();
 async function report(){
  const {schemaVersion,status,sourceMode,tradeDate,previousTradeDate,windowStartDate,generatedAt,universeAudit}=latest;
  const meta=new Map(latest.groups.map(g=>[g.id,{...g}]));
@@ -420,20 +547,12 @@ async function report(){
    console.log("PROXY CHECK",checked,JSON.stringify(diff))
  }
  console.log("Group prices",groups.filter(g=>["dividend","sw_auto","csi_a50"].includes(g.id)).map(g=>[g.representative.code,g.return20d].join("=")).join(","));
- const order=await readSnapshot("order_flow/"+end).catch(()=>null);
- const covered=new Set();let turnover=0,net=0;
- if(order?.tradeDate===end)for(const x of order.etfs){
-  const {code,outerVolume:a,innerVolume:b,rawAmountYuan:v}=x;
-  if(!codes.has(code)||![a,b,v].every(Number.isFinite)||a<0||b<0||a+b<=0||v<=0)continue;
-  if(covered.has(code))throw Error("Duplicate trades "+code);
-  covered.add(code);turnover+=v;net+=v*(a-b)/(a+b)
- }
- const auxiliary={count:covered.size,missing:[...codes].filter(c=>!covered.has(c)),net:turnover?net/1e8:null,ratio:turnover?100*net/turnover:null};
- const conclusion=brief(market,groups,etfs,auxiliary);
+ const auxiliary=await tradesFor(end,codes);
+ const conclusion=brief(market,groups,etfs,auxiliary,marketContext(series,series.length-1,previousTradeDate));
  const pending=latest.universe.filter(x=>domestic(x)&&!codes.has(x.code)).map(x=>x.code);
- const methodology={classification:"按基金代码与名称映射，每只只计入一个观察组。行业组剔除已单列主题，其他A股组不参与排行。风格判断按以下代表组合计净额划分。大盘看沪深300、上证50、中证A50与A500，成长看创业板指、创业板50、科创50、科创100与双创50，中小盘看中证500、1000、2000与国证2000。市场和各风格、行业主题的净额绝对值不足对应规模的0.01%或不足0.005亿元时视为接近平衡。",flow:"日净申赎按调整后份额增减乘当日单位净值折算。5日、20日按可比端点份额差乘期末净值，不等于逐日金额之和。盘中净额按各只成交额乘（外盘−内盘）÷（外盘＋内盘）后加总，无法识别投资者身份。盘中覆盖不足90%时不比较方向。净额占覆盖成交额的绝对比例低于0.2%或绝对净额不足0.005亿元视为基本均衡，其他情况低于2%称力度有限，达到5%称力度较强。前两组占参与排名组同侧净额至少50%称集中，仅宽基范围达到时标明宽基。以上为本站描述规则。",return:"以组内代表ETF的20日价格涨跌幅减去"+bench.representative.code+"的同期涨跌幅，单位为百分点，不含分红再投资。",coordinates:"纵轴为5日端点金额除以5日前可比份额按本日净值折算的规模。缺少可比数据不进坐标图。",scope:"仅统计有可比份额和当日净值的A股股票ETF，剔除跨境及沪深港混合产品。"+(pending.length?"未计入（份额或净值缺失） "+pending.join("、")+"。":"")+(auxiliary.missing.length?"内外盘另缺 "+auxiliary.missing.slice(0,8).join("、")+(auxiliary.missing.length>8?"等":"")+"。":"")};
+ const methodology={classification:"按基金代码与名称映射，每只只计入一个观察组。行业组剔除已单列主题，其他A股组不参与排行。风格判断按以下代表组合计净额划分。大盘看沪深300、上证50、中证A50与A500，成长看创业板指、创业板50、科创50、科创100与双创50，中小盘看中证500、1000、2000与国证2000。市场和各风格、行业主题的净额绝对值不足对应规模的0.01%或不足0.005亿元时视为接近平衡。",flow:"日净申赎按调整后份额增减乘当日单位净值折算。5日、20日按可比端点份额差乘期末净值，不等于逐日金额之和。盘中净额按各只成交额乘（外盘−内盘）÷（外盘＋内盘）后加总，无法识别投资者身份。盘中覆盖不足90%时不比较方向。净额占覆盖成交额的绝对比例低于0.2%或绝对净额不足0.005亿元视为基本均衡，其他情况低于2%称力度有限，达到5%称力度较强。前两组占参与排名组同侧净额至少50%称集中，仅宽基范围达到时标明宽基。上证指数按收盘涨跌幅与ETF净额比较，涨跌达到1%时提示同向或逆势。方向转换按前一交易日与本日净额判断，均须超过平衡区间。以上为本站描述规则。",return:"以组内代表ETF的20日价格涨跌幅减去"+bench.representative.code+"的同期涨跌幅，单位为百分点，不含分红再投资。",coordinates:"纵轴为5日端点金额除以5日前可比份额按本日净值折算的规模。缺少可比数据不进坐标图。",scope:"仅统计有可比份额和当日净值的A股股票ETF，剔除跨境及沪深港混合产品。"+(pending.length?"未计入（份额或净值缺失） "+pending.join("、")+"。":"")+(auxiliary.missing.length?"内外盘另缺 "+auxiliary.missing.slice(0,8).join("、")+(auxiliary.missing.length>8?"等":"")+"。":"")};
  const quality={completeUniverseCount:latest.universe.length,officialSessions:latest.quality.officialSessions,industryEtfCount:etfs.filter(x=>x.kind==="industry").length};
- console.log("RECONCILED",market.flow1d,market.flow5d,market.flow20d,codes.size,covered.size,groups.length,groups.filter(x=>x.return20d==null).map(x=>x.name).join(","),conclusion.headline.replace("\n"," "));
+ console.log("RECONCILED",market.flow1d,market.flow5d,market.flow20d,codes.size,auxiliary.count,groups.length,groups.filter(x=>x.return20d==null).map(x=>x.name).join(","),conclusion.headline.replace("\n"," "));
  return {schemaVersion,status,sourceMode,tradeDate,previousTradeDate,windowStartDate,generatedAt,universeAudit,market,groups,etfs,auxiliary,conclusion,methodology,quality}
 }
 for(const r of august) flows.set(r.date,Number(BigInt(r.sse)+BigInt(r.szse))/1e12);
@@ -457,7 +576,7 @@ for(const day of [...sessions,end]){
 const series=[...flows].filter(([d])=>d>=START&&d<=end).sort(([a],[b])=>a.localeCompare(b));
 if(series[0]?.[0]!==START||series.at(-1)?.[0]!==end)throw Error("Invalid ETF chart dates");
 
-await writeFile(new URL("data/report.json",out),JSON.stringify(await report()));
+
 // Match Shanghai Composite sessions by exchange date, never by array position.
 const dates = new Set(series.map(r=>r[0]));
 const quotes = new Map();
@@ -496,6 +615,8 @@ for(const row of series){
  row[2]=missingNav.get(row[0])||null;
  row[3]=quotes.get(row[0])||null;
 }
+await replayHistory();
+await writeFile(new URL("data/report.json",out),JSON.stringify(await report()));
 await writeFile(new URL("data/flows.json",out), JSON.stringify(series));
 console.log("Daily ETF flow rows:",series.length);
 const recent=series;
