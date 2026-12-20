@@ -1,4 +1,11 @@
-import { readState, rank, bucket, comparable } from "./insights.mjs";
+import {
+  readState,
+  rank,
+  bucket,
+  comparable,
+  coverage,
+  events,
+} from "./insights.mjs";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import * as ec from "echarts";
@@ -8,10 +15,10 @@ const tabs = [
   "方向研判",
   "Gamma 地图",
   "波动预警",
-  "资金情绪",
+  "成交持仓",
   "关键点位",
   "背离雷达",
-  "历史验证",
+  "历史检验",
   "数据中心",
 ];
 const labels: any = {
@@ -64,7 +71,10 @@ const color = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
 const mean = (a) => (a.length ? a.reduce((s, n) => s + n, 0) / a.length : null);
 function quant(a, q) {
   let b = [...a].sort((a, b) => a - b);
-  return b[Math.floor((b.length - 1) * q)];
+  if (!b.length) return null;
+  const idx = (b.length - 1) * q,
+    lo = Math.floor(idx);
+  return b[lo] + (idx - lo) * (b[Math.ceil(idx)] - b[lo]);
 }
 function csv(name, rows) {
   let a = document.createElement("a");
@@ -315,7 +325,9 @@ function Styles({ keys, markets, series, as }) {
   return (
     <section>
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h2>风格比较 · 近 120 日</h2>
+        <h2>
+          风格比较 · {last?.[0].d} · {data.length} 个共同交易日
+        </h2>
         <select value={pair} onChange={(e) => toggle(e.target.value)}>
           {["0,1", "1,5", "1,2", "2,3", "4,5"].map((p) => {
             let [u, v] = p.split(",");
@@ -342,9 +354,30 @@ function Styles({ keys, markets, series, as }) {
             rows={[i, j].map((t, l) => [
               name(t),
               signed(last[l].od5, 1),
-              f(last[l].iv30Pct, 0),
-              f(last[l].s25Pct, 0),
-              f(last[l].pcrPct, 0),
+              f(
+                rank(
+                  get(t),
+                  get(t).findIndex((x) => x.d === last[l].d),
+                  "iv30",
+                ),
+                1,
+              ),
+              f(
+                rank(
+                  get(t),
+                  get(t).findIndex((x) => x.d === last[l].d),
+                  "s25",
+                ),
+                1,
+              ),
+              f(
+                rank(
+                  get(t),
+                  get(t).findIndex((x) => x.d === last[l].d),
+                  "pcr",
+                ),
+                1,
+              ),
             ])}
           />
           <p className="note">
@@ -377,7 +410,7 @@ function Validation({ a, metric, flag = "" }) {
       </section>
     );
   let triggers = a.map((b, i) => {
-    if (flag) return b.flags?.includes(flag);
+    if (flag) return events(a, i)[flag];
     if (b[metric] == null) return false;
     if (score) return dir(b[metric]) === dir(v);
     return bucket(rank(a, i, metric)) === band;
@@ -386,7 +419,8 @@ function Validation({ a, metric, flag = "" }) {
     let end = -1,
       r = [];
     for (let i = 0; i + n < a.length; i++) {
-      if (filtered && (!triggers[i] || i < end)) continue;
+      if (i < end || (filtered && !triggers[i])) continue;
+      if (flag && events(a, i)[flag] == null) continue;
       if (
         !filtered &&
         !flag &&
@@ -417,6 +451,7 @@ function Validation({ a, metric, flag = "" }) {
       "95% 区间",
       "平均收益",
       "中位收益",
+      "基准次数",
       "基准均值",
       "超额",
       "最差路径",
@@ -425,7 +460,8 @@ function Validation({ a, metric, flag = "" }) {
     let r = runs(n),
       u = r.map((b) => b.r),
       m = mean(u),
-      base = mean(runs(n, false).map((b) => b.r));
+      ref = runs(n, false),
+      base = mean(ref.map((b) => b.r));
     const N = u.length,
       w = u.filter((v) => v > 0).length / N,
       z = 1.96,
@@ -435,10 +471,13 @@ function Validation({ a, metric, flag = "" }) {
     return [
       n + " 日",
       u.length,
-      N ? f(100 * w, 1) + "%" : "—",
-      N ? f(100 * (mid - half), 1) + "–" + f(100 * (mid + half), 1) + "%" : "—",
+      N < 30 ? "样本不足" : N ? f(100 * w, 1) + "%" : "—",
+      N >= 30
+        ? f(100 * (mid - half), 1) + "–" + f(100 * (mid + half), 1) + "%"
+        : "—",
       pct(m),
       pct(quant(u, 0.5)),
+      ref.length,
       pct(base),
       pct(m == null || base == null ? null : m - base),
       pct(
@@ -460,13 +499,14 @@ function Validation({ a, metric, flag = "" }) {
             (score
               ? " · " + dir(v)
               : " · 当日" + band + "组（前 250 日有效值的 20、80 百分位分组）")}
-        。从下一交易日开盘到第 N
-        日收盘，按持有期去重。基准使用同期可用起点，未扣费。
+        。本表不筛选现货趋势，与总览的相似行情分开统计。少于 30
+        次不展示上涨比例。从下一交易日开盘到第 N
+        日收盘，按持有期去重。信号和基准分别按相同持有期去重，基准仅限能计算该指标或事件的日期，未扣费。
       </p>
       <Table heads={headers} rows={rows} />
       <p className="note">
         {cases.length < 30
-          ? "独立样本偏少，统计结果仅供观察。"
+          ? "去重样本偏少，统计结果仅供观察。"
           : "历史表现不代表未来收益。"}
         上涨比例区间按 Wilson 法估计，未校正序列相关。最差路径按每日收盘计算。
       </p>
@@ -818,17 +858,19 @@ function outlook(b, s) {
   if (s.trend == null) return "不足 21 个收盘价，无法比较前期区间。";
   const pos = b.x > s.ma ? "上方" : b.x < s.ma ? "下方" : "附近";
   const action =
-    s.trigger === "突破前高"
-      ? "已越过前高，若收回 " + f(s.hi) + " 下方，突破失效。"
-      : s.trigger === "跌破前低"
-        ? "已跌破前低，若收复 " + f(s.lo) + "，破位信号失效。"
-        : s.trend === 1
-          ? "若收盘跌回均线下方，上行条件失效。"
-          : s.trend === -1
-            ? "收盘重新站上均线，才算解除当前弱势条件。"
-            : b.x > s.ma
-              ? "先看能否守住均线，近 5 日收益转正才与中期趋势一致。"
-              : "反弹尚未收复均线，先看能否收在 " + f(s.ma) + " 以上。";
+    s.label === "横盘"
+      ? "方向尚未确认。"
+      : s.trigger === "突破前高"
+        ? "已越过前高，若收回 " + f(s.hi) + " 下方，突破失效。"
+        : s.trigger === "跌破前低"
+          ? "已跌破前低，若收复 " + f(s.lo) + "，破位信号失效。"
+          : s.trend === 1
+            ? "若跌回均线下方或近 5 日涨幅消失，上行条件失效。"
+            : s.trend === -1
+              ? "若收复均线或近 5 日跌幅消失，下行条件解除。"
+              : b.x > s.ma
+                ? "先看能否守住均线，近 5 日收益转正才与中期趋势一致。"
+                : "反弹尚未收复均线，先看能否收在 " + f(s.ma) + " 以上。";
   return (
     "近 5 日" +
     pct(s.ret) +
@@ -844,8 +886,12 @@ function pricing(b, s) {
   let lines = [];
   if (s.ivRank != null)
     lines.push(
-      "30 日隐波 " + f(b.iv30) + "%，" +
-        (s.ivRank<1?"处于近 250 日有效样本最低 1% 区间":"处于近 250 日有效样本的第 "+f(s.ivRank,1)+" 百分位") +
+      "30 日隐波 " +
+        f(b.iv30) +
+        "%，" +
+        (s.ivRank < 1
+          ? "处于近 250 日有效样本最低 1% 区间"
+          : "处于近 250 日有效样本的第 " + f(s.ivRank, 1) + " 百分位") +
         (s.ivDelta != null
           ? "，5 日变化 " + signed(s.ivDelta) + " 个百分点"
           : "") +
@@ -924,6 +970,15 @@ function Brief({ a, p, name, move }) {
   const width =
     b.iv30 == null ? null : ((b.x * b.iv30) / 100) * Math.sqrt(h / 252);
   const pivot = s.pivot;
+  const upper = Math.max(pivot, s.momentum),
+    lower = Math.min(pivot, s.momentum);
+  const cover = coverage(a, h);
+  const obs = a
+    .slice(-251, -1)
+    .filter(
+      (r) => r[{ oi: "oi", pcr: "pcr", iv: "iv30", skew: "s25" }[feat]] != null,
+    ).length;
+
   const watch =
     s.skewRank >= 80 && s.skewDelta > 0
       ? s.trend === 1
@@ -934,12 +989,7 @@ function Brief({ a, p, name, move }) {
         : s.ivRank != null && s.ivRank < 20
           ? "波动定价偏低，若突破区间，观察隐波是否同步抬升。"
           : "期权端缺少明确方向，先用收盘价确认趋势。";
-  const trend =
-    s.trend === 1
-      ? "均线上方且近 5 日上涨"
-      : s.trend === -1
-        ? "均线下方且近 5 日下跌"
-        : "趋势不一致";
+  const trend = s.label;
   return (
     <section className="brief">
       <div className="briefTop">
@@ -984,9 +1034,51 @@ function Brief({ a, p, name, move }) {
         </div>
       </div>
       <p className="note">
-        <b>下一交易日</b>　{watch}收盘高于 {f(pivot)}（距今收{" "}
-        {pct(100 * (pivot / b.x - 1))}）即站在届时的 20 日均线上方。
+        <b>下一交易日</b>　{watch}
       </p>
+      <div className="gates">
+        {[
+          [upper, "上行条件", "高于"],
+          [lower, "下行条件", "低于"],
+        ].map(([value, title, op]) => (
+          <div key={title}>
+            <small>
+              {title} · 收盘{op}
+            </small>
+            <strong>{f(value)}</strong>
+            <span>距今收 {pct(100 * (Number(value) / b.x - 1))}</span>
+          </div>
+        ))}
+      </div>
+      <details>
+        <summary>如何判断方向与波动范围</summary>
+        <p>
+          明日收盘与 {f(pivot)} 比较决定能否站上 20 日均线，与 {f(s.momentum)}{" "}
+          比较决定近 5
+          日涨跌。两项同时满足才标记上行或下行，中间区域为分化或横盘。点位取两位小数，按原值计算。
+        </p>
+        <p>
+          区间按当日收盘和年化隐波 × √({h}/252) 估算。
+          {b.iv30 == null
+            ? "缺少当日隐波。"
+            : cover.n < 30
+              ? "近 501 个交易日内仅 " +
+                cover.n +
+                " 个可检验区间，暂不展示覆盖率。"
+              : "近 501 个交易日内有 " +
+                cover.n +
+                " 个不重叠区间，第 " +
+                h +
+                " 日收盘落在范围内占 " +
+                f(cover.inside, 1) +
+                "%，高于上沿 " +
+                cover.above +
+                " 次，低于下沿 " +
+                cover.below +
+                " 次。"}
+          仅检验到期末收盘，不含期间触及。
+        </p>
+      </details>
       <div className="levels">
         <span>
           前 20 日收盘低点 <b>{f(s.lo)}</b>
@@ -1021,16 +1113,21 @@ function Brief({ a, p, name, move }) {
             ))}
           </select>
           <small>
-            {trend} {result && " · " + result.band}
+            {trend} {result && " · " + result.band} · 前 250 日内有效 {obs} 天
           </small>
         </div>
-        {result?.n ? (
+        {result?.n && result.n < 30 ? (
+          <p>
+            仅 {result.n} 次相似行情，未达 30 次展示门槛。展开可核对逐次收益。
+          </p>
+        ) : result?.n ? (
           <>
             <p>
               过去 <b>{result.n}</b> 次，随后 {h} 日上涨比例{" "}
               <b>{f(result.up, 1)}%</b>，平均收益{" "}
               <b className={color(result.mean)}>{pct(result.mean)}</b>
-              ，同趋势基准 {pct(result.base)}。
+              ，中位数 {pct(result.median)}。同趋势基准 {result.count} 次，均值{" "}
+              {pct(result.base)}。
               {result.n < 30
                 ? "不足 30 次，证据有限。"
                 : Math.abs(result.edge) < 0.1
@@ -1048,16 +1145,21 @@ function Brief({ a, p, name, move }) {
             </p>
           </>
         ) : (
-          <p>当前分组没有足够的已完成样本，不计算胜率。可切换比较条件。</p>
+          <p>
+            {!result
+              ? "当日指标缺失或此前有效值不足 30 个，无法分组。"
+              : "该分组尚无持有期完整的历史样本。"}
+            可切换比较条件。
+          </p>
         )}
         <details>
           <summary>查看匹配规则与历史日期</summary>
           <p>
             现货按价格与 20 日均线、过去 5
-            日收益同向或分化分组。期权指标用各历史时点此前 250 日内至少 30
-            个有效值分为低位（低于第 20 百分位）、中段、高位（第 80
-            百分位及以上）。同组从次日开盘至第 {h}{" "}
-            日收盘，按持有期去重，基准包含所有同趋势且指标可用的起点。未扣费。波动参考按年化
+            日收益分为上行、下行、强势回调、弱势反弹及横盘。期权指标用各历史时点此前
+            250 日内至少 30 个有效值分为低位（低于第 20 百分位）、中段、高位（第
+            80 百分位及以上）。同组从次日开盘至第 {h}{" "}
+            日收盘，按持有期去重，同趋势基准要求该指标分位可算，不限分组，独立按相同持有期去重，两组可能包含相同日期。未扣费。波动参考按年化
             IV × √({h}/252) 折算，假设波动率恒定。
           </p>
           {result?.n > 0 && (
@@ -1153,25 +1255,32 @@ function App() {
     change(["oi", "od5", "g", "iv30", "pcr", "oi", "s25", "oi", "pcr"][i]);
   };
   const state = readState(a);
+  const checks = events(a, a.length - 1);
+  const fired = Object.keys(checks).filter((k) => checks[k]);
+  const replay = (i) => {
+    if (all[i]) {
+      asof(all[i].d);
+      signal("");
+    }
+  };
+
   const preferred = wanted;
   const eligible = (m) =>
     b?.[m] != null && a.slice(-60).filter((r) => r[m] != null).length >= 2;
   const metric = eligible(preferred)
     ? preferred
     : ["oi", "pcr", "iv30", "rv20", "rv5", "chg"].find(eligible) || "chg";
-  const states = keys.map((j) =>
-    readState(series[markets[j][1]].filter((t) => t.d <= as)),
-  );
+  const states = keys.map((j) => {
+    const rows = series[markets[j][1]].filter((t) => t.d <= as);
+    return readState(rows.at(-1)?.d === as ? rows : []);
+  });
   const leaders = states
     .map((s, i) => ({ ...s, i }))
     .filter((t) => t.ret != null)
     .sort((a, b) => b.ret - a.ret);
   let show = span ? a.slice(-span) : a.filter((q) => !start || q.d >= start),
     od = metric.startsWith("od"),
-    cmp = keys.map(
-      (j) =>
-        series[markets[j][1]].filter((r) => !date || r.d <= date).at(-1) || {},
-    ),
+    cmp = keys.map((j) => series[markets[j][1]].find((r) => r.d === as) || {}),
     live = !date && status.active,
     sp = status.spot?.[k],
     fresh =
@@ -1274,6 +1383,7 @@ function App() {
         </div>
       </header>
       <main>
+        <small>指数收盘 · {as}　点击切换分析标的</small>
         <div className="indices">
           {keys.map((key, i) => {
             let r = cmp[i];
@@ -1321,6 +1431,13 @@ function App() {
             ))}
           </div>
           <div className="flex items-center gap-2">
+            <button
+              className="link"
+              disabled={a.length < 2}
+              onClick={() => replay(a.length - 2)}
+            >
+              前一日
+            </button>
             <input
               aria-label="回放日期"
               type="date"
@@ -1332,7 +1449,20 @@ function App() {
                 signal("");
               }}
             />
-            <button className="link" onClick={() => asof("")}>
+            <button
+              className="link"
+              disabled={a.length >= all.length}
+              onClick={() => replay(a.length)}
+            >
+              后一日
+            </button>
+            <button
+              className="link"
+              onClick={() => {
+                asof("");
+                signal("");
+              }}
+            >
               最新
             </button>
           </div>
@@ -1354,43 +1484,100 @@ function App() {
           <section>所选日期暂无数据</section>
         ) : (
           <>
-            {tab !== 8 && <Brief a={a} p={p} name={name} move={move} />}
-            <div className="stats">
-              {[
-                ["现货趋势", state.label, "5 日 " + pct(state.ret), "trend"],
-                [
-                  "30 日隐含波动率",
-                  b.iv30 != null ? f(b.iv30) + "%" : "—",
-                  b.iv30Pct == null
-                    ? "历史分位待补"
-                    : "历史分位 " + f(b.iv30Pct, 0) + "%",
-                  "iv30",
-                ],
-                b.s25 != null
-                  ? ["25Δ 偏斜", signed(b.s25), "单位　百分点", "s25"]
-                  : ["20 日实际波动", f(b.rv20) + "%", "历史年化", "rv20"],
-                ["持仓量 PCR", f(b.oi, 3), "认沽 / 认购", "oi"],
-                b.g != null
-                  ? ["Gamma 规模", f(b.g), "亿元 / 变动 1%", "g"]
-                  : ["成交量 PCR", f(b.pcr, 3), "认沽 / 认购", "pcr"],
-              ].map(([title, v, h, m]) => (
-                <button
-                  key={title}
-                  onClick={() => {
-                    if (m === "trend") {
-                      move(1);
-                      return;
-                    }
-                    change(m);
-                    if (tab > 1) nav(0);
-                  }}
-                >
-                  <small>{title}</small>
-                  <strong>{v}</strong>
-                  <small>{h}</small>
+            {tab === 0 ? (
+              <Brief a={a} p={p} name={name} move={move} />
+            ) : (
+              <div className="compact">
+                <strong>
+                  {as}　{summary(b, state)}
+                </strong>
+                <button className="link" onClick={() => move(0)}>
+                  返回总览
                 </button>
-              ))}
-            </div>
+              </div>
+            )}
+            {tab === 0 && (
+              <details className="help">
+                <summary>读懂这页 · 指标解释与数据完整度</summary>
+                <p>
+                  现货看趋势，隐波看幅度，偏斜看下跌保护相对价格。PCR
+                  是认沽与认购之比，持仓和成交都无法区分主动买卖。Gamma
+                  衡量标的价格变化时 Delta
+                  的变化，持仓规模无法揭示做市商净方向。
+                </p>
+                <p>
+                  近 60 个交易日内各品种有效天数。点选代码切换，股指期权与 ETF
+                  期权分别计算。表内分位按此前最多 250
+                  个交易日计算，同值按中间排名。
+                </p>
+                <Table
+                  heads={[
+                    "品种",
+                    "持仓比",
+                    "成交比",
+                    "隐波",
+                    "偏斜",
+                    "最近持仓日",
+                  ]}
+                  rows={codes.map((c) => {
+                    const z = series[c].filter((r) => r.d <= as);
+                    return [
+                      <button className="link" onClick={() => choose(c)}>
+                        {c}
+                      </button>,
+                      ...["oi", "pcr", "iv30", "s25"].map(
+                        (m) => z.slice(-60).filter((r) => r[m] != null).length,
+                      ),
+                      z.filter((r) => r.oi != null).at(-1)?.d || "—",
+                    ];
+                  })}
+                />
+              </details>
+            )}
+            {tab === 0 && (
+              <div className="stats">
+                {[
+                  ["现货趋势", state.label, "5 日 " + pct(state.ret), "trend"],
+                  [
+                    "30 日隐含波动率",
+                    b.iv30 != null ? f(b.iv30) + "%" : "—",
+                    state.ivRank == null
+                      ? b.iv30 == null
+                        ? "缺当日数据"
+                        : "历史不足 30 天"
+                      : "历史分位 " + f(state.ivRank, 1) + "%",
+                    "iv30",
+                  ],
+                  b.s25 != null
+                    ? ["25Δ 偏斜", signed(b.s25), "单位　百分点", "s25"]
+                    : ["20 日实际波动", f(b.rv20) + "%", "历史年化", "rv20"],
+                  ["持仓量 PCR", f(b.oi, 3), "认沽 / 认购", "oi"],
+                  b.g != null
+                    ? ["Gamma 规模", f(b.g), "亿元 / 变动 1%", "g"]
+                    : ["成交量 PCR", f(b.pcr, 3), "认沽 / 认购", "pcr"],
+                ].map(([title, v, h, m]) => (
+                  <button
+                    key={title}
+                    onClick={() => {
+                      if (m === "trend") {
+                        move(1);
+                        return;
+                      }
+                      change(m);
+                      requestAnimationFrame(() =>
+                        document
+                          .querySelector("#chart")
+                          ?.scrollIntoView({ block: "start" }),
+                      );
+                    }}
+                  >
+                    <small>{title}</small>
+                    <strong>{v}</strong>
+                    <small>{h}</small>
+                  </button>
+                ))}
+              </div>
+            )}
             {tab === 0 && (
               <section>
                 <h2>
@@ -1419,7 +1606,8 @@ function App() {
                     <span className={color(states[i].ret)}>
                       {pct(states[i].ret)}
                     </span>,
-                    bucket(states[i].ivRank) || "仅当日",
+                    bucket(states[i].ivRank) ||
+                      (r.iv30 == null ? "缺报价" : "历史不足"),
                     states[i].oiRank != null
                       ? f(states[i].oiRank, 0) + "%"
                       : "—",
@@ -1458,7 +1646,11 @@ function App() {
               <section>
                 <h2>背离判断 · {as}</h2>
                 <p className="note">
-                  {b.flags?.join("、") || "可计算的条件未触发背离。"}
+                  {fired.join("、") ||
+                    (Object.keys(checks).length
+                      ? "可检验项目未触发背离。"
+                      : "没有可检验的项目。")}
+                  {" 已检验 " + Object.keys(checks).length + "/4 项。"}
                   {state.skewDelta == null
                     ? " 缺少完整的 5 日偏斜变化，未检验保护成本背离。"
                     : " 近 5 日偏斜变化 " +
@@ -1467,13 +1659,22 @@ function App() {
                 </p>
                 <h3>历史异常记录</h3>
                 <p>
-                  观察过去 5
+                  偏斜升逾 1 点且处于高位并伴随上涨，或偏斜降逾 1
+                  点并伴随下跌。横盘升波要求涨跌幅绝对值低于 1%、隐波上升超 3
+                  点。方向背离要求涨超 1%、评分下降超 20 分。观察过去 5
                   日价格、偏斜、隐波和方向评分的分化。选取事件后查看历史表现。
                 </p>
                 <Table
                   heads={["日期", "异常类型", "指数", "偏斜", "方向分"]}
                   rows={a
-                    .filter((t) => t.flags)
+                    .map((t, i) => {
+                      const e = events(a, i);
+                      return {
+                        ...t,
+                        flags: Object.keys(e).filter((k) => e[k]),
+                      };
+                    })
+                    .filter((t) => t.flags.length)
                     .reverse()
                     .slice(0, 60)
                     .map((r) => [
@@ -1498,7 +1699,7 @@ function App() {
               <section>
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <h2>
-                    指数与期权指标{" "}
+                    <span id="chart">指数与期权指标</span>{" "}
                     <small>
                       {p} · {as}
                     </small>
@@ -1631,9 +1832,13 @@ function App() {
                 </p>
               </section>
             )}
-            {[1, 3, 4, 6, 7].includes(tab) && (
+            {[1, 3, 4, 6, 7].includes(tab) && (flag || metric === wanted) ? (
               <Validation a={a} metric={metric} flag={tab === 6 ? flag : ""} />
-            )}
+            ) : [1, 3, 4, 6, 7].includes(tab) ? (
+              <section>
+                原指标缺少可比数据，未用替代曲线进行检验。可手动选择其他指标。
+              </section>
+            ) : null}
             {tab === 8 && (
               <section>
                 <h2>数据覆盖与状态</h2>

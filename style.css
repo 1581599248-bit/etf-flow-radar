@@ -527,3 +527,66 @@ footer {
     font-size: 12px;
   }
 }
+.gates,
+.compact {
+  display: flex;
+  gap: 10px;
+  margin: 10px 0;
+  align-items: center;
+}
+.gates > div {
+  flex: 1;
+  background: #f5f8fc;
+  padding: 10px 14px;
+  border-left: 3px solid #c64d46;
+  border-radius: 5px;
+}
+.gates > div + div {
+  border-color: #15866f;
+}
+.gates strong {
+  display: inline-block;
+  font-size: 20px;
+  margin-right: 10px;
+}
+.gates span {
+  font-size: 12px;
+  color: #536982;
+}
+.compact,
+.help {
+  background: white;
+  justify-content: space-between;
+  padding: 9px 14px;
+  border: 1px solid #dde6f1;
+  border-radius: 9px;
+  font-size: 14px;
+}
+#chart {
+  scroll-margin-top: 40px;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (max-width: 650px) {
+  .gates > div {
+    padding: 7px;
+  }
+  .gates span,
+  .gates small {
+    display: block;
+  }
+  .bar > div {
+    flex-wrap: wrap;
+  }
+  .compact {
+    font-size: 12px;
+  }
+  .compact button {
+    white-space: nowrap;
+  }
+  .bar button.link {
+    padding: 4px;
+  }
+}

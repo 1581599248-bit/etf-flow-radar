@@ -10,7 +10,7 @@ export function rank(a, i, m) {
     const y = a[j][m];
     if (Number.isFinite(y)) {
       n++;
-      k += +(y < v);
+      k += y === v ? 0.5 : +(y < v);
     }
   }
   return n >= 30 ? (100 * k) / n : null;
@@ -26,15 +26,17 @@ export function readState(a, i = a.length - 1) {
     ret = (b.x / a[i - 5].x - 1) * 100;
   const trend = b.x > ma && ret > 0 ? 1 : b.x < ma && ret < 0 ? -1 : 0;
   const label =
-    trend === 1
-      ? "上行"
-      : trend === -1
-        ? "下行"
-        : b.x > ma
-          ? "强势回调"
-          : b.x < ma
-            ? "弱势反弹"
-            : "横盘";
+    ret === 0 || b.x === ma
+      ? "横盘"
+      : trend === 1
+        ? "上行"
+        : trend === -1
+          ? "下行"
+          : b.x > ma
+            ? "强势回调"
+            : b.x < ma
+              ? "弱势反弹"
+              : "横盘";
   const ivRank = rank(a, i, "iv30"),
     skewRank = rank(a, i, "s25"),
     oiRank = rank(a, i, "oi"),
@@ -48,6 +50,7 @@ export function readState(a, i = a.length - 1) {
     trend,
     ma,
     pivot: avg([...close.slice(2), b.x]),
+    momentum: a[i - 4].x,
     prev,
     ret,
     hi,
@@ -70,18 +73,22 @@ export function comparable(a, h = 5, feature = "oi") {
   const band = bucket(curr?.[field]);
   if (!band || curr?.trend == null) return null;
   let next = 0,
+    baseNext = 0,
     baseline = [],
     matches = [],
     paths = [];
   for (let i = 20; i + h < a.length; i++) {
     const s = states[i];
-    if (s.trend !== curr.trend || s[field] == null || !(a[i + 1].open > 0))
+    if (s.label !== curr.label || s[field] == null || !(a[i + 1].open > 0))
       continue;
     const path = a
       .slice(i + 1, i + h + 1)
       .map((t) => 100 * (t.x / a[i + 1].open - 1));
     const ret = path.at(-1);
-    baseline.push(ret);
+    if (i >= baseNext) {
+      baseline.push(ret);
+      baseNext = i + h;
+    }
     if (i < next || bucket(s[field]) !== band) continue;
     matches.push({
       date: a[i].d,
@@ -95,6 +102,11 @@ export function comparable(a, h = 5, feature = "oi") {
   const mean = avg(paths),
     base = avg(baseline);
   return {
+    median: paths.length
+      ? ([...paths].sort((a, b) => a - b)[Math.floor((paths.length - 1) / 2)] +
+          [...paths].sort((a, b) => a - b)[Math.floor(paths.length / 2)]) /
+        2
+      : null,
     band,
     mean,
     base,
@@ -106,4 +118,48 @@ export function comparable(a, h = 5, feature = "oi") {
       : null,
     matches,
   };
+}
+
+// Historical coverage of close-to-close IV bands, distinct from tradable next-open returns.
+export function coverage(a, h) {
+  let n = 0,
+    above = 0,
+    below = 0;
+  for (let i = Math.max(0, a.length - 501); i + h < a.length;) {
+    const b = a[i];
+    if (!(b.iv30 > 0 && b.x > 0 && a[i + h].x > 0)) {
+      i++;
+      continue;
+    }
+    const move = a[i + h].x / b.x - 1,
+      width = (b.iv30 / 100) * Math.sqrt(h / 252);
+    if (move > width) above++;
+    if (move < -width) below++;
+    n++;
+    i += h;
+  }
+  return {
+    n,
+    above,
+    below,
+    inside: n ? (100 * (n - above - below)) / n : null,
+  };
+}
+export function events(a, i) {
+  if (i < 5) return {};
+  const b = a[i],
+    u = a[i - 5],
+    r = b.x / u.x - 1,
+    v = {};
+  if (b.s25 != null && u.s25 != null) {
+    const q = rank(a, i, "s25");
+    if (q != null)
+      v["上涨伴随保护溢价扩大"] = r > 0 && b.s25 - u.s25 > 1 && q >= 80;
+    v["下跌伴随偏斜回落"] = r < 0 && b.s25 - u.s25 < -1;
+  }
+  if (b.iv30 != null && u.iv30 != null)
+    v["横盘升波"] = Math.abs(r) < 0.01 && b.iv30 - u.iv30 > 3;
+  if (b.od5 != null && u.od5 != null)
+    v["上涨伴随方向线走弱"] = r > 0.01 && b.od5 - u.od5 < -20;
+  return v;
 }
