@@ -822,6 +822,8 @@ function chart(rows,title){
   const slot=![x,y].every(Number.isFinite)?6:y===0?5:x===0?4:(y>0?0:2)+(x>0?1:0);
   bins[slot].push(r)
  }
+ const [a,b,c,d]=bins.map(list=>list.length);
+ const tilt=b>=2*a&&d>=2*c&&b+d>=12?"more-right":a>=2*b&&c>=2*d&&a+c>=12?"more-left":"";
  const labels=["跑输 · 流入","跑赢 · 流入","跑输 · 流出","跑赢 · 流出","与基准持平","资金持平","暂无可比数据"];
  const metric=v=>!Number.isFinite(v)?"—":!v?"0.00%":Math.abs(v)<.005?(v>0?"<0.01%":"−<0.01%"):pct(v);
  const cell=r=>{
@@ -834,9 +836,9 @@ function chart(rows,title){
   items.sort((a,b)=>Math.abs(flowRate(b)??0)-Math.abs(flowRate(a)??0)||Math.abs(b.flow5d??0)-Math.abs(a.flow5d??0));
   return `<section class="fund-box ${i<2?"cash-in":i<4?"cash-out":"cash-even"}"><div class="fund-label"><strong>${labels[i]}</strong><span>${items.length}组</span></div><div class="fund-tiles">${items.map(cell).join("")||'<span class="fund-empty">暂无</span>'}</div></section>`
  };
- return `<article class="panel chart-card fund-matrix"><div class="section-head"><div><span>PRICE × FLOW</span><h2>${esc(title)}</h2><p>20日表现对比沪深300ETF · 格内为5日资金变化率</p></div></div><div class="fund-board">${bins.map(box).join("")}</div></article>`
+ return `<article class="panel chart-card fund-matrix"><div class="section-head"><div><span>PRICE × FLOW</span><h2>${esc(title)}</h2><p>20日表现对比沪深300ETF · 格内为5日资金变化率</p></div></div><div class="fund-board ${tilt}">${bins.map(box).join("")}</div></article>`
 }
-page=clean(page);
+page=clean(page).replace("系统自按计划检查","系统按计划检查");
 const from=page.indexOf("  function bubbleDiameter("),to=page.indexOf("  function summaryCard(");
 if(from<0||to<=from)throw Error("Missing chart section");
 page=page.slice(0,from)+chart.toString()+"\n"+page.slice(to);
@@ -844,7 +846,7 @@ page=page.replace("requestAnimationFrame(layoutBubbleLabels);","").replace('addE
 
 await writeFile(new URL("index.html", out), page, "utf8");
 await writeFile(new URL("styles.css", out), css+flowCss+`
-#maps{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+#maps{scroll-margin-top:65px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 #maps .fund-matrix{container-type:inline-size;min-width:0}
 #maps .section-head p{font-size:13px;line-height:1.55;color:#58636c;margin:5px 0 0}
 .fund-board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
@@ -869,6 +871,22 @@ await writeFile(new URL("styles.css", out), css+flowCss+`
 .exporting .fund-slot{font-size:15px;line-height:1.2;padding:5px 2px;gap:2px;flex-direction:column;justify-content:center;text-align:center}
 .exporting .fund-slot span{font-size:14px}
 .exporting .fund-label{font-size:17px}
+@container (min-width:610px){
+ .fund-board.more-right{grid-template-columns:1fr 2fr}
+ .fund-board.more-left{grid-template-columns:2fr 1fr}
+ .more-right .fund-box:nth-child(odd):not(.cash-even) .fund-tiles,.more-left .fund-box:nth-child(even):not(.cash-even) .fund-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .more-right .fund-box:nth-child(even):not(.cash-even) .fund-tiles,.more-left .fund-box:nth-child(odd):not(.cash-even) .fund-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@container (min-width:810px){
+ .more-right .fund-box:nth-child(even):not(.cash-even) .fund-tiles,.more-left .fund-box:nth-child(odd):not(.cash-even) .fund-tiles{grid-template-columns:repeat(5,minmax(0,1fr))}
+}
+@container (max-width:510px){
+ .fund-board .fund-box:not(.cash-even) .fund-tiles{grid-template-columns:minmax(0,1fr)}
+ .fund-board .fund-slot{display:flex;flex-direction:row;justify-content:space-between;padding:8px 4px;gap:3px;min-height:36px;font-size:13px}
+ .fund-board .fund-slot span{font-size:12px;flex-shrink:0}
+ .fund-slot b{min-width:0;text-align:left}
+}
+.fund-slot b{text-wrap:balance}
 .market-strip strong,.summary-card strong{overflow-wrap:anywhere}
 `, "utf8");
 await writeFile(new URL("html-to-image.js", out), htmlToImage, "utf8");
