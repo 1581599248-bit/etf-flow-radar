@@ -815,78 +815,16 @@ function clean(page){
  .replace(/成交均价只作为Wind[\s\S]*?；收益代理为/,'组内产品互斥归类。收益代理为')
  .replace('每只ETF按主要暴露行业归入唯一观察组','行业与主题互斥分组')
 }
-function chart(rows,title){
- const bins=[[],[],[],[],[],[],[]];
- for(const r of rows){
-  const x=r.relativeReturn20d,y=flowRate(r);
-  const slot=![x,y].every(Number.isFinite)?6:y===0?5:x===0?4:(y>0?0:2)+(x>0?1:0);
-  bins[slot].push(r)
- }
- const [a,b,c,d]=bins.map(list=>list.length);
- const tilt=b>=2*a&&d>=2*c&&b+d>=12?"more-right":a>=2*b&&c>=2*d&&a+c>=12?"more-left":"";
- const labels=["跑输 · 流入","跑赢 · 流入","跑输 · 流出","跑赢 · 流出","与基准持平","资金持平","暂无可比数据"];
- const metric=v=>!Number.isFinite(v)?"—":!v?"0.00%":Math.abs(v)<.005?(v>0?"<0.01%":"−<0.01%"):pct(v);
- const cell=r=>{
-  const x=r.relativeReturn20d,y=flowRate(r);
-  const tip=esc(`${r.name}｜20日相对收益 ${Number.isFinite(x)?x.toFixed(2)+" 个百分点":"—"}｜5日资金变化率 ${metric(y)}｜5日端点 ${money(r.flow5d)}`);
-  return `<button type="button" data-id="${esc(r.id)}" class="fund-slot" title="${tip}" aria-label="${tip}"><b>${esc(r.name)}</b><span class="${tone(y)}">${esc(metric(y))}</span></button>`
- };
- const box=(items,i)=>{
-  if(i>=4&&!items.length)return "";
-  items.sort((a,b)=>Math.abs(flowRate(b)??0)-Math.abs(flowRate(a)??0)||Math.abs(b.flow5d??0)-Math.abs(a.flow5d??0));
-  return `<section class="fund-box ${i<2?"cash-in":i<4?"cash-out":"cash-even"}"><div class="fund-label"><strong>${labels[i]}</strong><span>${items.length}组</span></div><div class="fund-tiles">${items.map(cell).join("")||'<span class="fund-empty">暂无</span>'}</div></section>`
- };
- return `<article class="panel chart-card fund-matrix"><div class="section-head"><div><span>PRICE × FLOW</span><h2>${esc(title)}</h2><p>20日表现对比沪深300ETF · 格内为5日资金变化率</p></div></div><div class="fund-board ${tilt}">${bins.map(box).join("")}</div></article>`
-}
-page=clean(page).replace("系统自按计划检查","系统按计划检查");
-const from=page.indexOf("  function bubbleDiameter("),to=page.indexOf("  function summaryCard(");
-if(from<0||to<=from)throw Error("Missing chart section");
-page=page.slice(0,from)+chart.toString()+"\n"+page.slice(to);
-page=page.replace("requestAnimationFrame(layoutBubbleLabels);","").replace('addEventListener("resize",()=>requestAnimationFrame(layoutBubbleLabels));',"");
-
+// Keep the original coordinate plots and boxed labels, without callout markers.
+page=clean(page).replace("系统自按计划检查","系统按计划检查")
+ .replace("相对沪深300ETF（百分点）→","相对沪深300ETF（百分点）")
+ .replace("↑ 5日资金变化率","5日资金变化率")
+ .replace('const label=bubble,anchor=bubble.getBoundingClientRect();','const label=bubble;')
+ .replace('const measured=label.getBoundingClientRect()','const measured=label.getBoundingClientRect(),anchor=measured')
+ .replace('await document.fonts.ready;','await document.fonts.ready; if(mode==="full")layoutBubbleLabels();');
 await writeFile(new URL("index.html", out), page, "utf8");
 await writeFile(new URL("styles.css", out), css+flowCss+`
-#maps{scroll-margin-top:65px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
-#maps .fund-matrix{container-type:inline-size;min-width:0}
-#maps .section-head p{font-size:13px;line-height:1.55;color:#58636c;margin:5px 0 0}
-.fund-board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-.fund-box{--stripe:#8a929a;--wash:#f4f5f6;--accent:#505b66;background:var(--wash);border-top:3px solid var(--stripe);padding:0 9px 9px;min-width:0}
-.cash-in{--stripe:#b23949;--wash:#fbf1f2;--accent:#922433}
-.cash-out{--stripe:#307b63;--wash:#edf6f2;--accent:#1f644f}
-.cash-even{grid-column:1/-1;display:grid;grid-template-columns:max-content 1fr;align-items:center;gap:12px;border-top:0;padding:7px 9px}
-.fund-label{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 1px;color:var(--accent);font-size:15px;line-height:1.3}
-.fund-label span{font-size:12px;font-weight:500}
-.fund-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;align-content:start}
-.cash-even .fund-tiles{grid-template-columns:repeat(auto-fill,minmax(min(100%,108px),1fr))}
-.fund-slot{min-width:0;cursor:pointer;background:#fff;border:1px solid #17222b1c;border-radius:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;line-height:1.3;padding:7px 2px;color:#212a32;text-align:center;font-size:14px;overflow-wrap:anywhere}
-.fund-slot span{font-size:13px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.fund-slot:hover,.fund-slot:focus-visible{border-color:var(--accent);outline:1px solid var(--accent)}
-.fund-empty{grid-column:1/-1;color:#69757a;text-align:center;padding:10px;font-size:13px}
-@media(max-width:1199px){#maps{grid-template-columns:minmax(0,1fr)}}
-@container (min-width:810px){.fund-tiles:not(.cash-even .fund-tiles){grid-template-columns:repeat(4,minmax(0,1fr))}.fund-slot{font-size:15px}.fund-slot span{font-size:14px}}
-@container (max-width:609px){.fund-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.fund-box{padding:0 5px 5px}.cash-even{padding:5px;display:block}.fund-board{gap:6px}.fund-label{font-size:14px;padding:7px 1px}}
-@container (max-width:414px){.fund-tiles,.cash-even .fund-tiles{grid-template-columns:minmax(0,1fr);gap:3px}.fund-slot{flex-direction:row;justify-content:space-between;padding:7px 4px;font-size:12px;gap:2px;text-align:left}.fund-slot span{flex:none;font-size:11.5px}.fund-label{font-size:13px}.fund-label span{font-size:11px}.cash-even .fund-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#maps .section-head p{font-size:12px}}
-.exporting #maps{grid-template-columns:minmax(0,1fr);gap:2px}
-.exporting .fund-box:not(.cash-even) .fund-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
-.exporting .fund-slot{font-size:15px;line-height:1.2;padding:5px 2px;gap:2px;flex-direction:column;justify-content:center;text-align:center}
-.exporting .fund-slot span{font-size:14px}
-.exporting .fund-label{font-size:17px}
-@container (min-width:610px){
- .fund-board.more-right{grid-template-columns:1fr 2fr}
- .fund-board.more-left{grid-template-columns:2fr 1fr}
- .more-right .fund-box:nth-child(odd):not(.cash-even) .fund-tiles,.more-left .fund-box:nth-child(even):not(.cash-even) .fund-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
- .more-right .fund-box:nth-child(even):not(.cash-even) .fund-tiles,.more-left .fund-box:nth-child(odd):not(.cash-even) .fund-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
-}
-@container (min-width:810px){
- .more-right .fund-box:nth-child(even):not(.cash-even) .fund-tiles,.more-left .fund-box:nth-child(odd):not(.cash-even) .fund-tiles{grid-template-columns:repeat(5,minmax(0,1fr))}
-}
-@container (max-width:510px){
- .fund-board .fund-box:not(.cash-even) .fund-tiles{grid-template-columns:minmax(0,1fr)}
- .fund-board .fund-slot{display:flex;flex-direction:row;justify-content:space-between;padding:8px 4px;gap:3px;min-height:36px;font-size:13px}
- .fund-board .fund-slot span{font-size:12px;flex-shrink:0}
- .fund-slot b{min-width:0;text-align:left}
-}
-.fund-slot b{text-wrap:balance}
+#maps{scroll-margin-top:65px}
 .market-strip strong,.summary-card strong{overflow-wrap:anywhere}
 `, "utf8");
 await writeFile(new URL("html-to-image.js", out), htmlToImage, "utf8");
