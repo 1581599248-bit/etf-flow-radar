@@ -123,6 +123,8 @@ const august=[
 ];
 // Eastmoney same-date historical unit NAV only. Never carry values forward.
 const supplement={
+ // Eastmoney LSJZ DWJZ for 12/24, also matches the snapshot's NAV reference.
+ "2026-12-24159906":1.0332,
  // 12/22 previousNav with matching previousTradeDate and comparable shares
  "2026-12-21562500":0.9091,
  "2026-12-21159822":0.5222,
@@ -232,7 +234,7 @@ function historical(snap){
    if(terminated(snap.tradeDate,e))continue;
    const nav=e.nav||supplement[snap.tradeDate+e.code];
    if(!nav){
-     missingNav.set(snap.tradeDate,[...(missingNav.get(snap.tradeDate)||[]),e.code]);console.warn("Excluded pending NAV",snap.tradeDate,e.code,e.shares,e.previousComparableShares);
+     missingNav.set(snap.tradeDate,[...(missingNav.get(snap.tradeDate)||[]),e.code]);
      if(snap.tradeDate>end)throw Error("Unexpected future date");
      if(snap.tradeDate>"2026-12-18")continue;
      return null
@@ -592,7 +594,7 @@ for(const day of [...sessions,end]){
 }
 // Reconcile only dated NAVs. Never fall back to a close, IOPV or stale NAV.
 const flowDays=[...flows.keys()].sort();
-const additions=latest.universe.filter(e=>domestic(e)&&!e.nav&&e.shares>0&&Number.isSafeInteger(e.previousComparableShares)&&!latest.etfs.some(x=>x.code===e.code));
+const additions=latest.universe.filter(e=>domestic(e)&&!e.nav&&(e.shares!==e.previousComparableShares||e.previousNav>0)&&e.shares>0&&Number.isSafeInteger(e.previousComparableShares)&&!latest.etfs.some(x=>x.code===e.code));
 const requests=new Map(missingNav);
 requests.set(end,[...new Set([...(requests.get(end)||[]),...additions.map(e=>e.code)])]);
 for(const [day,codes] of requests){
@@ -624,12 +626,14 @@ for(const e of additions){
   if(d==="2026-12-11"&&flowDays.at(-i)==="2026-12-14"&&flowDays.at(-2-i)==="2026-12-10"){
    // The reconciled session has no standalone snapshot. Only bridge unchanged units.
    const before=(await readSnapshot("history/2026-12-10")).universe.find(x=>x.code===e.code);
-   if(!before?.nav||!cur.previousNav||Math.abs(cur.previousNav/before.nav-1)>.25)break;
+   if(!Number.isFinite(flows.get(d))||!before?.nav||!cur.previousNav||before.assetScope!=="aShareStockEtf"||cur.assetScope!=="aShareStockEtf")break;
    cur={previousComparableShares:before.shares};
    continue;
   }
   if(!sessions.includes(d))break;
-  const prev=(await readSnapshot("history/"+d)).universe.find(x=>x.code===e.code);
+  const archived=await readSnapshot("history/"+d);
+  if(archived.tradeDate!==d||archived.previousTradeDate!==flowDays.at(-2-i)||archived.status!=="verified"||archived.sourceMode!=="REAL")break;
+  const prev=archived.universe.find(x=>x.code===e.code);
   if(!prev||prev.shares!==cur.previousComparableShares)break;
   cur=prev;
  }
