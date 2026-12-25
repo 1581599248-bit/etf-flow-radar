@@ -123,6 +123,9 @@ const august=[
 ];
 // Eastmoney same-date historical unit NAV only. Never carry values forward.
 const supplement={
+ // 12/22 previousNav with matching previousTradeDate and comparable shares
+ "2026-12-21562500":0.9091,
+ "2026-12-21159822":0.5222,
  "2026-08-17159822": 0.6028,
  "2026-08-19159822": 0.5994,
  "2026-08-20159822": 0.604,
@@ -207,16 +210,29 @@ function units(e,key){
  if(!Number.isSafeInteger(e[key])||!Number.isSafeInteger(e.shares)||!(e.nav>0))throw Error("Invalid comparable units "+e.code);
  return BigInt(e.shares-e[key])*BigInt(Math.round(e.nav*10000))
 }
+function terminated(day,e){
+ return day==="2026-10-26"&&e.code==="512390"&&e.shares===0&&e.previousComparableShares===9682000;
+}
+async function unitNav(day,code){
+ const url="https://api.fund.eastmoney.com/f10/lsjz?fundCode="+code+"&pageIndex=1&pageSize=10&startDate="+day+"&endDate="+day;
+ try{
+  const res=await fetch(url,{signal:AbortSignal.timeout(7000),headers:{"Referer":"https://fundf10.eastmoney.com/","User-Agent":"Mozilla/5.0"}});
+  const rows=(await res.json()).Data.LSJZList.filter(r=>r.FSRQ===day);
+  if(rows.length===1&&/^\d+(?:\.\d{1,4})?$/.test(rows[0].DWJZ)&&Number(rows[0].DWJZ)>0)return Number(rows[0].DWJZ);
+ }catch(err){console.warn("NAV lookup",day,code,err.message)}
+ return null;
+}
 function historical(snap){
+ missingNav.delete(snap.tradeDate);
  const seen=new Set();let sum=0n;
  for(const e of snap.universe.filter(domestic)){
    if(seen.has(e.code))throw Error("Duplicate "+e.code);
    seen.add(e.code);
    if(e.previousComparableShares==null||e.shares===e.previousComparableShares)continue;
+   if(terminated(snap.tradeDate,e))continue;
    const nav=e.nav||supplement[snap.tradeDate+e.code];
    if(!nav){
      missingNav.set(snap.tradeDate,[...(missingNav.get(snap.tradeDate)||[]),e.code]);console.warn("Excluded pending NAV",snap.tradeDate,e.code,e.shares,e.previousComparableShares);
-     if(e.code==="512390"&&snap.tradeDate==="2026-10-26")continue; // termination, no dealing NAV
      if(snap.tradeDate>end)throw Error("Unexpected future date");
      if(snap.tradeDate>"2026-12-18")continue;
      return null
@@ -332,6 +348,7 @@ async function replayHistory(){
   const meta=new Map((snap.groups||[]).map(g=>[g.id,g]));
   const buckets=new Map(),etfs=[];
   for(const e of snap.universe.filter(domestic)){
+   if(terminated(day,e))continue;
    const nav=e.nav||supplement[day+e.code];
    if(!(nav>0)||e.previousComparableShares==null)continue;
    const id=leaf(e)||"other_a_share_stock_etf",g=meta.get(id);
@@ -550,7 +567,7 @@ async function report(){
  const auxiliary=await tradesFor(end,codes);
  const conclusion=brief(market,groups,etfs,auxiliary,marketContext(series,series.length-1,previousTradeDate));
  const pending=latest.universe.filter(x=>domestic(x)&&!codes.has(x.code)).map(x=>x.code);
- const methodology={classification:"按基金代码与名称映射，每只只计入一个观察组。行业组剔除已单列主题，其他A股组不参与排行。风格判断按以下代表组合计净额划分。大盘看沪深300、上证50、中证A50与A500，成长看创业板指、创业板50、科创50、科创100与双创50，中小盘看中证500、1000、2000与国证2000。市场和各风格、行业主题的净额绝对值不足对应规模的0.01%或不足0.005亿元时视为接近平衡。",flow:"日净申赎按调整后份额增减乘当日单位净值折算。5日、20日按可比端点份额差乘期末净值，不等于逐日金额之和。盘中净额按各只成交额乘（外盘−内盘）÷（外盘＋内盘）后加总，无法识别投资者身份。盘中覆盖不足90%时不比较方向。净额占覆盖成交额的绝对比例低于0.2%或绝对净额不足0.005亿元视为基本均衡，其他情况低于2%称力度有限，达到5%称力度较强。前两组占参与排名组同侧净额至少50%称集中，仅宽基范围达到时标明宽基。上证指数按收盘涨跌幅与ETF净额比较，涨跌达到1%时提示同向或逆势。方向转换按前一交易日与本日净额判断，均须超过平衡区间。以上为本站描述规则。",return:"以组内代表ETF的20日价格涨跌幅减去"+bench.representative.code+"的同期涨跌幅，单位为百分点，不含分红再投资。",coordinates:"纵轴为5日端点金额除以5日前可比份额按本日净值折算的规模。缺少可比数据不进坐标图。",scope:"仅统计有可比份额和当日净值的A股股票ETF，剔除跨境及沪深港混合产品。"+(pending.length?"未计入（份额或净值缺失） "+pending.join("、")+"。":"")+(auxiliary.missing.length?"内外盘另缺 "+auxiliary.missing.slice(0,8).join("、")+(auxiliary.missing.length>8?"等":"")+"。":"")};
+ const methodology={classification:"按基金代码与名称映射，每只只计入一个观察组。行业组剔除已单列主题，其他A股组不参与排行。风格判断按以下代表组合计净额划分。大盘看沪深300、上证50、中证A50与A500，成长看创业板指、创业板50、科创50、科创100与双创50，中小盘看中证500、1000、2000与国证2000。市场和各风格、行业主题的净额绝对值不足对应规模的0.01%或不足0.005亿元时视为接近平衡。",flow:"日净申赎按调整后份额增减乘当日单位净值折算。512390于10月26日清算归零，不计作当日赎回。5日、20日按可比端点份额差乘期末净值，不等于逐日金额之和。盘中净额按各只成交额乘（外盘−内盘）÷（外盘＋内盘）后加总，无法识别投资者身份。盘中覆盖不足90%时不比较方向。净额占覆盖成交额的绝对比例低于0.2%或绝对净额不足0.005亿元视为基本均衡，其他情况低于2%称力度有限，达到5%称力度较强。前两组占参与排名组同侧净额至少50%称集中，仅宽基范围达到时标明宽基。上证指数按收盘涨跌幅与ETF净额比较，涨跌达到1%时提示同向或逆势。方向转换按前一交易日与本日净额判断，均须超过平衡区间。以上为本站描述规则。",return:"以组内代表ETF的20日价格涨跌幅减去"+bench.representative.code+"的同期涨跌幅，单位为百分点，不含分红再投资。",coordinates:"纵轴为5日端点金额除以5日前可比份额按本日净值折算的规模。缺少可比数据不进坐标图。",scope:"仅统计有可比份额和当日净值的A股股票ETF，剔除跨境及沪深港混合产品。"+(pending.length?"未计入（份额或净值缺失） "+pending.join("、")+"。":"")+(auxiliary.missing.length?"内外盘另缺 "+auxiliary.missing.slice(0,8).join("、")+(auxiliary.missing.length>8?"等":"")+"。":"")};
  const quality={completeUniverseCount:latest.universe.length,officialSessions:latest.quality.officialSessions,industryEtfCount:etfs.filter(x=>x.kind==="industry").length};
  console.log("RECONCILED",market.flow1d,market.flow5d,market.flow20d,codes.size,auxiliary.count,groups.length,groups.filter(x=>x.return20d==null).map(x=>x.name).join(","),conclusion.headline.replace("\n"," "));
  return {schemaVersion,status,sourceMode,tradeDate,previousTradeDate,windowStartDate,generatedAt,universeAudit,market,groups,etfs,auxiliary,conclusion,methodology,quality}
@@ -573,6 +590,53 @@ for(const day of [...sessions,end]){
     flows.set(prev,value);
   }
 }
+// Reconcile only dated NAVs. Never fall back to a close, IOPV or stale NAV.
+const flowDays=[...flows.keys()].sort();
+const additions=latest.universe.filter(e=>domestic(e)&&!e.nav&&e.shares>0&&Number.isSafeInteger(e.previousComparableShares)&&!latest.etfs.some(x=>x.code===e.code));
+const requests=new Map(missingNav);
+requests.set(end,[...new Set([...(requests.get(end)||[]),...additions.map(e=>e.code)])]);
+for(const [day,codes] of requests){
+ if(!codes.length)continue;
+ const snap=day===end?latest:await readSnapshot("history/"+day);
+ const nextDay=flowDays[flowDays.indexOf(day)+1];
+ const next=nextDay===end?latest:sessions.includes(nextDay)?await readSnapshot("history/"+nextDay):null;
+ await Promise.all(codes.map(async code=>{
+  const e=snap.universe.find(x=>x.code===code);
+  const after=next?.previousTradeDate===day&&next.status==="verified"&&next.sourceMode==="REAL"?next.universe.find(x=>x.code===code):null;
+  const prior=after?.previousComparableShares===e.shares?after.previousNav:null;
+  const nav=supplement[day+code]||(prior>0?prior:await unitNav(day,code));
+  if(!nav||e.shares<=0)return;
+  if(e.referencePriceType==="NAV"&&e.referencePrice>0&&e.referencePrice!==nav){console.warn("NAV conflict",day,code,nav,e.referencePrice);return}
+  supplement[day+code]=nav;
+  console.log("NAV recovered",day,code,nav);
+ }));
+ flows.set(day,historical(snap));
+}
+for(const e of additions){
+ const nav=supplement[end+e.code];
+ if(!nav)continue;
+ const row={...e,nav,shares5dAgoComparable:null,shares20dAgoComparable:null};
+ let cur=e;
+ for(let i=1;i<=20&&cur&&Number.isSafeInteger(cur.previousComparableShares);i++){
+  if(i===5||i===20)row["shares"+i+"dAgoComparable"]=cur.previousComparableShares;
+  if(i===20)break;
+  let d=flowDays.at(-1-i);
+  if(d==="2026-12-11"&&flowDays.at(-i)==="2026-12-14"&&flowDays.at(-2-i)==="2026-12-10"){
+   // The reconciled session has no standalone snapshot. Only bridge unchanged units.
+   const before=(await readSnapshot("history/2026-12-10")).universe.find(x=>x.code===e.code);
+   if(!before?.nav||!cur.previousNav||Math.abs(cur.previousNav/before.nav-1)>.25)break;
+   cur={previousComparableShares:before.shares};
+   continue;
+  }
+  if(!sessions.includes(d))break;
+  const prev=(await readSnapshot("history/"+d)).universe.find(x=>x.code===e.code);
+  if(!prev||prev.shares!==cur.previousComparableShares)break;
+  cur=prev;
+ }
+ latest.etfs.push(row);
+ console.log("NAV endpoints",e.code,row.shares5dAgoComparable,row.shares20dAgoComparable);
+}
+console.log("NAV audit",flows.get("2026-10-26"),flows.get("2026-12-21"),flows.get("2026-12-24"),JSON.stringify([...missingNav]));
 const series=[...flows].filter(([d])=>d>=START&&d<=end).sort(([a],[b])=>a.localeCompare(b));
 if(series[0]?.[0]!==START||series.at(-1)?.[0]!==end)throw Error("Invalid ETF chart dates");
 
